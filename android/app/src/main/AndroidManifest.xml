@@ -1,6 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Required by `record` + `permission_handler` for local WAV dialogue capture -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Legacy storage fallback (API <= 32) for `file_picker`; API 33+ uses system document picker -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+
     <application
-        android:label="lipsync_assistant"
+        android:label="Lip Sync Assistant"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
