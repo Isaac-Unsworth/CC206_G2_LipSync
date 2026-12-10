@@ -20,12 +20,12 @@ Use this guide so every team member can explain each file's responsibility and c
 - `lesson_card.dart` & `glossary_term.dart`: Immutable educational content models.
 
 ## 5. Local Services (`lib/services/`)
-- `audio_recorder_service.dart`: Enforces explicit speaker consent + Android `RECORD_AUDIO` runtime permission (including `permanentlyDenied` -> `openAppSettings()` recovery), allocates a fresh per-take `AudioRecorder` at 48 kHz mono PCM (`autoGain: false`), polls `getAmplitude()` every ~33 ms into a broadcast stream (avoiding `record`'s single-subscription `onAmplitudeChanged` crash on repeat recordings), and normalizes saved 16-bit PCM WAV captures for audible playback.
+- `audio_recorder_service.dart`: Enforces explicit speaker consent + Android `RECORD_AUDIO` runtime permission (including `permanentlyDenied` -> `openAppSettings()` recovery), allocates a fresh per-take `AudioRecorder` at lossless uncompressed 48 kHz mono 16-bit PCM WAV (`autoGain: false`, `echoCancel: false`, `noiseSuppress: false`), polls `getAmplitude()` every ~33 ms into a broadcast stream (avoiding `record`'s single-subscription `onAmplitudeChanged` crash on repeat recordings), and preserves the saved `.wav` file bit-for-bit untouched with zero rewriting or compression.
 - `audio_import_service.dart`: Picks existing `.wav` clips via `file_picker`, validates RIFF/WAVE header bytes, and copies them into `getApplicationDocumentsDirectory()/imports/`.
 - `amplitude_analyzer_service.dart`:
   - `frameForPosition(position, fps)`: Rubric formula `(position.inMilliseconds * fps) ~/ 1000` (`floor(time_seconds * fps)`).
   - `analyzeAmplitudes(...)`: Normalizes dBFS, picks per-frame peak openness, applies `>= 2`-frame anti-flapping holds, compresses keyframes, shifts earlier by `1` frame of anticipation (configurable in `VisemeCatalog`), and deduplicates frame-0 collisions.
-  - `extractWavDataFromBytes(...)` & `calibrateQuietAmplitudes(...)`: Pure RIFF/WAVE chunk parser supporting 8/16/24/32-bit PCM and 32-bit float WAV files with combined RMS/speech-peak metering and bounded quiet-clip calibration that preserves `Rest / etc.` during silence.
+  - `extractWavDataFromBytes(...)` & `calibrateQuietAmplitudes(...)`: Pure read-only RIFF/WAVE chunk parser supporting 8/16/24/32-bit PCM, 32-bit float, and `WAVE_FORMAT_EXTENSIBLE` WAV files with in-memory per-channel DC-offset removal, 60 Hz sub-bass rumble filtering, click-resistant 4-sub-block RMS metering, and SNR-aware speech calibration that preserves `Rest / etc.` during silence without ever modifying the audio file on disk.
 - `session_storage_service.dart`: Atomic JSON persistence (`sessions.json` in `getApplicationDocumentsDirectory()`) supporting load, add, rename, and delete (with audio file cleanup).
 - `settings_service.dart`: Reads/writes `AppSettings` in `shared_preferences`.
 - `export_service.dart`: Sanitizes filenames, computes frame hold durations, and builds/shares **CSV**, **JSON**, and multi-page **PDF** dope sheets (`share_plus` + `printing`).
@@ -44,8 +44,8 @@ Use this guide so every team member can explain each file's responsibility and c
 
 ## 7. Android Build Config & Tests (`android/`, `test/`)
 - `android/build.gradle.kts`: **CUSTOMIZE** `minPluginCompileSdk = 36` if a future Flutter plugin requires a newer Android compile SDK.
-- `test/amplitude_analyzer_service_test.dart`: Unit tests for `floor(time_seconds * fps)`, dBFS openness tiers, 2-frame hold smoothing, anticipation deduplication, WAV PCM byte extraction, and quiet speech calibration.
-- `test/audio_recorder_service_test.dart`: Unit tests for multi-take `startRecording`/`stopRecording` stream lifecycle, startup failure recovery, and 16-bit PCM WAV speech normalization.
+- `test/amplitude_analyzer_service_test.dart`: Unit tests for `floor(time_seconds * fps)`, dBFS openness tiers, 2-frame hold smoothing, anticipation deduplication, WAV PCM byte extraction, DC/rumble/click rejection, and SNR-aware quiet/classroom speech calibration.
+- `test/audio_recorder_service_test.dart`: Unit tests for multi-take `startRecording`/`stopRecording` stream lifecycle, startup failure recovery, and bit-for-bit untouched lossless WAV preservation.
 - `test/session_storage_service_test.dart`: JSON round-trip, rename, and delete unit tests.
 - `test/export_service_test.dart`: Filename sanitization, CSV, JSON, and `%PDF` generation unit tests.
 - `test/education_screens_test.dart`: Widget tests for the 9-shape Mouth Chart, 5 Learn Mode lessons, and 7 Glossary terms.

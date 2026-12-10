@@ -243,5 +243,54 @@ void main() {
       );
       expect(humKeys.every((k) => k.visemeId == 'rest'), isTrue);
     });
+
+    test('Read-only analyzer rejects DC offset, isolated clicks, and classroom room noise without mutating WAV bytes', () {
+      const int sampleRate = 48000;
+      // Build a raw 48 kHz recording with:
+      // - Constant +1500 DC bias (hardware mic offset)
+      // - Audible room noise floor (~-42 dBFS, ±250 amplitude)
+      // - One isolated single-sample electrical click (+25000) during silence
+      // - Quiet spoken syllables (~-26 dBFS to -18 dBFS)
+      final List<int> samples = [];
+      for (int i = 0; i < 48000; i++) {
+        final int roomFloor = (sin(2 * pi * 180 * i / sampleRate) * 200)
+            .round();
+        int voice = 0;
+        if (i >= 14400 && i < 21600) {
+          // 300 ms..450 ms soft syllable
+          voice = (sin(2 * pi * 260 * i / sampleRate) * 900).round();
+        } else if (i >= 21600 && i < 31200) {
+          // 450 ms..650 ms loud open vowel
+          voice = (sin(2 * pi * 320 * i / sampleRate) * 2800).round();
+        }
+        samples.add(1500 + roomFloor + voice);
+      }
+      // Inject a sharp 1-sample electrical click inside the leading silence.
+      samples[2400] = 26000;
+
+      final rawWav = _buildTestWavBytes(
+        sampleRate: sampleRate,
+        samples: samples,
+      );
+      final originalSnapshot = Uint8List.fromList(rawWav);
+
+      final parsed = AmplitudeAnalyzerService.extractWavDataFromBytes(rawWav);
+      final keys = AmplitudeAnalyzerService.analyzeAmplitudes(
+        amplitudesDb: parsed.amplitudesDb,
+        fps: 24,
+      );
+
+      // Input WAV bytes must never be modified.
+      expect(rawWav, equals(originalSnapshot));
+
+      // Leading silence (despite DC offset + 1-sample click) & trailing pause
+      // stay cleanly closed at Rest / etc., while speech opens to O / A/I.
+      expect(keys.first.visemeId, 'rest');
+      expect(keys.last.visemeId, 'rest');
+      expect(
+        keys.any((k) => k.visemeId == 'wide_ai' || k.visemeId == 'o'),
+        isTrue,
+      );
+    });
   });
 }

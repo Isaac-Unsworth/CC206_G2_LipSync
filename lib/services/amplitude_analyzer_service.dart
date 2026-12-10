@@ -227,7 +227,7 @@ class AmplitudeAnalyzerService {
       );
     }
 
-    int audioFormat = 1; // 1 = PCM, 3 = IEEE float
+    int audioFormat = 1; // 1 = PCM, 3 = IEEE float, 0xFFFE = extensible
     int numChannels = 1;
     int sampleRate = 44100;
     int bitsPerSample = 16;
@@ -253,6 +253,14 @@ class AmplitudeAnalyzerService {
           header.getUint32(chunkDataStart + 4, Endian.little),
         );
         bitsPerSample = header.getUint16(chunkDataStart + 14, Endian.little);
+
+        // Support WAVE_FORMAT_EXTENSIBLE (0xFFFE) produced by DAWs/recorders
+        // by inspecting the subformat GUID's leading 16-bit format tag.
+        if (audioFormat == 0xFFFE &&
+            chunkSize >= 40 &&
+            chunkDataStart + 26 <= bytes.length) {
+          audioFormat = header.getUint16(chunkDataStart + 24, Endian.little);
+        }
       } else if (chunkId == 'data') {
         dataOffset = chunkDataStart;
         dataSize = min(chunkSize, bytes.length - chunkDataStart);
@@ -282,6 +290,15 @@ class AmplitudeAnalyzerService {
     final int bytesPerSample = max(1, bitsPerSample ~/ 8);
     final int bytesPerFrame = bytesPerSample * numChannels;
     final int totalSampleFrames = dataSize ~/ bytesPerFrame;
+    if (totalSampleFrames <= 0) {
+      return WavExtractionResult(
+        amplitudesDb: const [],
+        durationMs: 0,
+        sampleRate: sampleRate,
+        channels: numChannels,
+      );
+    }
+
     final int framesPerWindow = max(
       1,
       ((sampleRate * windowMs) / 1000.0).round(),
@@ -292,44 +309,114 @@ class AmplitudeAnalyzerService {
       dataOffset,
       dataOffset + dataSize,
     );
+
+    // Read-only Pass 1: Estimate per-channel DC offset purely in memory so
+    // hardware microphone bias never falsely opens the mouth during silence,
+    // while leaving the WAV file on disk 100% bit-for-bit untouched.
+    final List<double> channelMeans = List<double>.filled(numChannels, 0.0);
+    for (int f = 0; f < totalSampleFrames; f++) {
+      final int frameByteOffset = f * bytesPerFrame;
+      for (int ch = 0; ch < numChannels; ch++) {
+        channelMeans[ch] += _readNormalizedSample(
+          pcm,
+          frameByteOffset + ch * bytesPerSample,
+          bitsPerSample: bitsPerSample,
+          audioFormat: audioFormat,
+        );
+      }
+    }
+    for (int ch = 0; ch < numChannels; ch++) {
+      channelMeans[ch] /= totalSampleFrames;
+    }
+
+    // Read-only Pass 2: 60 Hz 1st-order high-pass DC/rumble filter + click-
+    // resistant sub-block RMS loudness extraction (~33 ms windows).
+    //
+    // Why this improves voice tracking without touching the audio file:
+    // - Suppresses residual DC drift, mic handling thumps, and breath rumble
+    //   below 60 Hz while leaving speech formants (120 Hz–4 kHz) transparent.
+    // - Splitting each window into 4 sub-blocks (~8 ms) rejects isolated
+    //   single-sample electrical clicks/pops while capturing natural syllables
+    //   and returning exact RMS on steady tones and silence.
+    // CUSTOMIZE: Raise hpfCutoffHz (e.g. 80.0) in windy/boomy environments.
+    const double hpfCutoffHz = 60.0;
+    final double rc = 1.0 / (2.0 * pi * hpfCutoffHz);
+    final double dt = 1.0 / sampleRate;
+    final double hpfAlpha = rc / (rc + dt);
+
+    final List<double> prevX = List<double>.filled(numChannels, 0.0);
+    final List<double> prevY = List<double>.filled(numChannels, 0.0);
     final List<double> rawAmplitudesDb = [];
 
-    // Compute combined RMS + sine-equivalent peak loudness (`peak / sqrt(2)`)
-    // over ~33ms windows so high-crest human speech matches the live mic meter
-    // while pure sine waves and silence produce exact RMS dBFS readings.
-    const double invSqrt2 = 0.7071067811865476;
     for (
       int startFrame = 0;
       startFrame < totalSampleFrames;
       startFrame += framesPerWindow
     ) {
       final int endFrame = min(totalSampleFrames, startFrame + framesPerWindow);
-      double sumSquares = 0.0;
-      double windowPeak = 0.0;
-      int sampleCount = 0;
+      final int windowFrames = endFrame - startFrame;
+      if (windowFrames <= 0) break;
+
+      final int subBlockCount = windowFrames >= 16 ? 4 : 1;
+      final List<double> subSumSquares = List<double>.filled(
+        subBlockCount,
+        0.0,
+      );
+      final List<int> subCounts = List<int>.filled(subBlockCount, 0);
+      double totalSumSquares = 0.0;
+      int totalSampleCount = 0;
 
       for (int f = startFrame; f < endFrame; f++) {
+        final int relFrame = f - startFrame;
+        final int subIdx = min(
+          subBlockCount - 1,
+          (relFrame * subBlockCount) ~/ windowFrames,
+        );
         final int frameByteOffset = f * bytesPerFrame;
+
         for (int ch = 0; ch < numChannels; ch++) {
-          final int sampleOffset = frameByteOffset + ch * bytesPerSample;
-          final double normalizedSample = _readNormalizedSample(
-            pcm,
-            sampleOffset,
-            bitsPerSample: bitsPerSample,
-            audioFormat: audioFormat,
-          );
-          final double absSample = normalizedSample.abs();
-          if (absSample > windowPeak) {
-            windowPeak = absSample;
-          }
-          sumSquares += normalizedSample * normalizedSample;
-          sampleCount++;
+          final double centered =
+              _readNormalizedSample(
+                pcm,
+                frameByteOffset + ch * bytesPerSample,
+                bitsPerSample: bitsPerSample,
+                audioFormat: audioFormat,
+              ) -
+              channelMeans[ch];
+          final double filtered = hpfAlpha * (prevY[ch] + centered - prevX[ch]);
+          prevX[ch] = centered;
+          prevY[ch] = filtered;
+
+          final double sq = filtered * filtered;
+          totalSumSquares += sq;
+          totalSampleCount++;
+          subSumSquares[subIdx] += sq;
+          subCounts[subIdx]++;
         }
       }
 
-      if (sampleCount == 0) break;
-      final double rms = sqrt(sumSquares / sampleCount);
-      final double effectiveAmp = max(rms, windowPeak * invSqrt2);
+      if (totalSampleCount == 0) break;
+      final double fullWindowRms = sqrt(totalSumSquares / totalSampleCount);
+      double effectiveAmp = fullWindowRms;
+
+      if (subBlockCount >= 4) {
+        final List<double> subRms = List<double>.generate(
+          subBlockCount,
+          (i) => subCounts[i] > 0 ? sqrt(subSumSquares[i] / subCounts[i]) : 0.0,
+        )..sort((a, b) => b.compareTo(a));
+
+        final double peakSubRms = subRms[0];
+        final double secondSubRms = subRms[1];
+
+        // Reject isolated <8 ms electrical clicks/pops confined to a single
+        // sub-block while preserving sustained speech syllables.
+        if (peakSubRms > secondSubRms * 4.0) {
+          effectiveAmp = secondSubRms;
+        } else {
+          effectiveAmp = max(fullWindowRms, secondSubRms);
+        }
+      }
+
       final double dbfs = effectiveAmp > 1e-5
           ? (20.0 * log(effectiveAmp) / ln10)
           : -100.0;
@@ -349,9 +436,17 @@ class AmplitudeAnalyzerService {
     );
   }
 
-  /// Auto-levels quiet speech dBFS envelopes (such as unnormalized imported
-  /// microphone WAVs peaking below `-14 dBFS`) while keeping quiet pauses in
-  /// `Rest / etc.` (`<= -44.5 dBFS`) and leaving flat background hum untouched.
+  /// Read-only SNR-aware speech envelope calibration for untouched WAV captures.
+  ///
+  /// Because recorded WAV files are preserved bit-for-bit untouched without
+  /// lossy compression or in-place gain rewriting, this calibrator adapts the
+  /// in-memory dBFS curve to the speaker's actual dynamic range:
+  /// - Estimates ambient noise floor (15th percentile) and robust voiced peak
+  ///   (92nd percentile of active windows, resistant to single mic bumps).
+  /// - Leaves pure silence, flat background hum (`< 6 dB` modulation), and
+  ///   already well-leveled clips untouched.
+  /// - Anchors quiet pauses safely below `Rest / etc.` (`<= -44.5 dBFS`) while
+  ///   mapping spoken syllables cleanly across `E`, `O`, and `A/I`.
   static List<double> calibrateQuietAmplitudes(List<double> amplitudesDb) {
     if (amplitudesDb.length < 3) return amplitudesDb;
 
@@ -360,31 +455,77 @@ class AmplitudeAnalyzerService {
       if (db > maxDb) maxDb = db;
     }
 
-    // Skip clips that are already loud (>= -14 dBFS) or pure digital silence.
-    if (maxDb <= -72.0 || maxDb >= -14.0) {
+    // Skip pure digital silence.
+    if (maxDb <= -72.0) {
       return amplitudesDb;
     }
 
     final sorted = List<double>.from(amplitudesDb)..sort();
     final double floorDb = sorted[(sorted.length * 0.15).floor()];
 
-    // Require at least 6 dB of dynamic speech modulation between quiet pauses
-    // and voiced peaks so flat room hum is never amplified into mouth movement.
-    if (maxDb - floorDb < 6.0) {
+    // Estimate the speaker's voiced ceiling using the 92nd percentile of active
+    // windows so one loud mic bump or plosive does not suppress normal speech.
+    final double activeCutoffDb = max(-75.0, floorDb + 6.0);
+    final activeWindows = sorted.where((db) => db >= activeCutoffDb).toList();
+    final double speechPeakDb = activeWindows.length >= 4
+        ? activeWindows[((activeWindows.length - 1) * 0.92).floor()]
+        : maxDb;
+
+    final double dynamicRangeDb = speechPeakDb - floorDb;
+
+    // Require at least 6 dB of dynamic speech modulation above the floor so
+    // steady room hum or fan noise is never amplified into mouth movement.
+    if (dynamicRangeDb < 6.0) {
       return amplitudesDb;
     }
 
-    double gainDb = (-6.0 - maxDb).clamp(0.0, 34.0);
-    if (floorDb + gainDb > -44.5) {
-      gainDb = max(0.0, -44.5 - floorDb);
-    }
-    if (gainDb < 0.5) {
+    // CUSTOMIZE: targetSpeechPeakDb controls how eagerly loud syllables reach
+    // wide_ai (-5.0 dBFS ≈ 0.90 normalized); maxSafeFloorDb keeps quiet pauses
+    // safely below Rest / etc. (-42.5 dBFS).
+    const double targetSpeechPeakDb = -5.0;
+    const double maxSafeFloorDb = -44.5;
+
+    // Already well-leveled clip with clean quiet pauses.
+    if (speechPeakDb >= -10.0 && floorDb <= maxSafeFloorDb) {
       return amplitudesDb;
     }
 
-    return amplitudesDb
-        .map((db) => db <= -95.0 ? db : (db + gainDb).clamp(-100.0, 0.0))
-        .toList();
+    // Case 1: Pure additive dB shift works without pushing noise floor above Rest.
+    final double additiveGainDb = (targetSpeechPeakDb - speechPeakDb).clamp(
+      0.0,
+      42.0,
+    );
+    if (floorDb <= -95.0 || (floorDb + additiveGainDb <= maxSafeFloorDb)) {
+      if (additiveGainDb < 0.5) return amplitudesDb;
+      return amplitudesDb
+          .map(
+            (db) => db <= -95.0 ? db : (db + additiveGainDb).clamp(-100.0, 0.0),
+          )
+          .toList();
+    }
+
+    // Case 2: Modest SNR (6..10 dB) — apply conservative additive headroom only.
+    if (dynamicRangeDb < 10.0) {
+      final double safeGainDb = max(0.0, maxSafeFloorDb - floorDb);
+      if (safeGainDb < 0.5) return amplitudesDb;
+      return amplitudesDb
+          .map((db) => db <= -95.0 ? db : (db + safeGainDb).clamp(-100.0, 0.0))
+          .toList();
+    }
+
+    // Case 3: Clear speech (>= 10 dB SNR) over an audible room noise floor.
+    // Anchor pauses safely inside Rest / etc. and linearly map active speech
+    // onto [-44.0 dBFS .. targetSpeechPeakDb] purely in memory.
+    final double noiseGateDb = floorDb + 2.5;
+    final double spanDb = max(1.0, speechPeakDb - noiseGateDb);
+    return amplitudesDb.map((db) {
+      if (db <= -95.0) return db;
+      if (db <= noiseGateDb) {
+        return min(db, -46.0);
+      }
+      final double t = ((db - noiseGateDb) / spanDb).clamp(0.0, 1.0);
+      return (-44.0 + t * (targetSpeechPeakDb - (-44.0))).clamp(-100.0, 0.0);
+    }).toList();
   }
 
   /// Reads one PCM/Float sample and normalizes its amplitude to -1.0..1.0.

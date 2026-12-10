@@ -60,6 +60,7 @@ class _FakeAudioRecorder implements AudioRecorder {
   bool disposed = false;
   String? activePath;
   RecordConfig? lastConfig;
+  Uint8List? writtenBytes;
   int pollTick = 0;
 
   _FakeAudioRecorder({this.failOnStart = false});
@@ -76,18 +77,20 @@ class _FakeAudioRecorder implements AudioRecorder {
     lastConfig = config;
     activePath = path;
 
-    // Write a quiet 48 kHz mono WAV clip (silence -> speech -> silence).
+    // Write a raw, quiet 48 kHz mono 16-bit PCM WAV clip (silence -> speech -> silence)
+    // with a slight hardware DC offset so tests can prove the recorder never
+    // modifies or rewrites a single byte on disk.
     const int sr = 48000;
     final samples = <int>[
-      ...List<int>.filled(4800, 4),
+      ...List<int>.filled(4800, 120),
       ...List<int>.generate(
         9600,
-        (i) => (sin(2 * pi * 220 * i / sr) * 1400).round(),
+        (i) => 120 + (sin(2 * pi * 220 * i / sr) * 1400).round(),
       ),
-      ...List<int>.filled(4800, -4),
+      ...List<int>.filled(4800, 120),
     ];
-    await File(path)
-        .writeAsBytes(_buildMonoPcm16Wav(sampleRate: sr, samples: samples));
+    writtenBytes = _buildMonoPcm16Wav(sampleRate: sr, samples: samples);
+    await File(path).writeAsBytes(writtenBytes!);
   }
 
   @override
@@ -123,7 +126,7 @@ class _FakeAudioRecorder implements AudioRecorder {
 }
 
 void main() {
-  group('AudioRecorderService Multi-Session & Normalization Tests', () {
+  group('AudioRecorderService Multi-Session & Lossless Capture Tests', () {
     late Directory tempDocsDir;
 
     setUp(() async {
@@ -155,7 +158,14 @@ void main() {
       // matching the exact user bug reproduction steps).
       for (int take = 0; take < 3; take++) {
         final path = await service.startRecording(hasConsent: true);
-        expect(createdRecorders.last.lastConfig?.sampleRate, 48000);
+        final config = createdRecorders.last.lastConfig;
+        expect(config?.encoder, AudioEncoder.wav);
+        expect(config?.sampleRate, 48000);
+        expect(config?.numChannels, 1);
+        expect(config?.autoGain, isFalse);
+        expect(config?.echoCancel, isFalse);
+        expect(config?.noiseSuppress, isFalse);
+
         await Future<void>.delayed(const Duration(milliseconds: 90));
         final result = await service.stopRecording();
 
@@ -207,69 +217,42 @@ void main() {
       await service.dispose();
     });
 
-    test('normalizeWavBytes boosts quiet speech to audible peak while keeping pauses in Rest', () {
-      const int sr = 48000;
-      // 150 ms room floor (±6) -> 200 ms quiet vowel (±1200, -28.7 dBFS) -> 150 ms floor (±6)
-      final samples = <int>[
-        ...List<int>.generate(7200, (i) => (i % 4 == 0) ? 6 : -6),
-        ...List<int>.generate(
-          9600,
-          (i) => (sin(2 * pi * 200 * i / sr) * 1200).round(),
-        ),
-        ...List<int>.generate(7200, (i) => (i % 4 == 0) ? 6 : -6),
-      ];
-
-      final rawWav = _buildMonoPcm16Wav(sampleRate: sr, samples: samples);
-      final normalizedWav = AudioRecorderService.normalizeWavBytes(rawWav);
-
-      final parsed = AmplitudeAnalyzerService.extractWavDataFromBytes(
-        normalizedWav,
+    test('Preserves recorded WAV bit-for-bit untouched while analyzer extracts accurate visemes read-only', () async {
+      late _FakeAudioRecorder fakeRecorder;
+      final service = AudioRecorderService(
+        recorderFactory: () {
+          fakeRecorder = _FakeAudioRecorder();
+          return fakeRecorder;
+        },
+        permissionRequester: () async => MicPermissionResult.granted,
+        documentsDirProvider: () async => tempDocsDir,
       );
+
+      final path = await service.startRecording(hasConsent: true);
+      final clip = await service.stopRecording();
+      expect(clip.filePath, path);
+
+      // Recorded WAV on disk must remain 100% byte-for-byte identical to the
+      // raw microphone capture (zero compression, zero rewriting, zero synthesis).
+      final savedBytes = await File(path).readAsBytes();
+      expect(savedBytes, equals(fakeRecorder.writtenBytes));
+
+      // Read-only analyzer extracts accurate visemes from the untouched file
+      // without altering a single byte on disk.
+      final parsed = await AmplitudeAnalyzerService.extractWavData(path);
       final keys = AmplitudeAnalyzerService.analyzeAmplitudes(
         amplitudesDb: parsed.amplitudesDb,
         fps: 24,
       );
 
-      // Silence stays Rest / etc., and the boosted vowel opens to wide_ai / o.
       expect(keys.first.visemeId, 'rest');
       expect(
         keys.any((k) => k.visemeId == 'wide_ai' || k.visemeId == 'o'),
         isTrue,
       );
-    });
+      expect(await File(path).readAsBytes(), equals(fakeRecorder.writtenBytes));
 
-    test('normalizeWavBytes repairs sparse 10 ms emulator virtual-mic impulses into audible speech', () {
-      const int sr = 48000;
-      final samples = List<int>.filled(28800, 0); // 600 ms at 48 kHz
-
-      // Quiet sawtooth baseline (±8) across all samples.
-      for (int i = 0; i < samples.length; i++) {
-        samples[i] = ((i % 17) - 8);
-      }
-      // Inject single-sample host-mic peaks every 480 samples (10 ms) between
-      // 200 ms..450 ms (frames 4..10 at 24 fps, shifting to frame 2 with
-      // 2-frame anticipation), reproducing the Android Emulator virtual-mic quirk.
-      for (int block = 20; block < 45; block++) {
-        samples[block * 480] = 1800;
-      }
-
-      final sparseWav = _buildMonoPcm16Wav(sampleRate: sr, samples: samples);
-      final repairedWav = AudioRecorderService.normalizeWavBytes(sparseWav);
-      final parsed = AmplitudeAnalyzerService.extractWavDataFromBytes(
-        repairedWav,
-        autoCalibrateQuietClips: false,
-      );
-      final keys = AmplitudeAnalyzerService.analyzeAmplitudes(
-        amplitudesDb: parsed.amplitudesDb,
-        fps: 24,
-      );
-
-      // Repaired WAV now has genuine audible RMS energy (> -12 dBFS) during
-      // speech blocks while leading/trailing pauses stay at Rest / etc.
-      expect(parsed.amplitudesDb.reduce(max), greaterThan(-12.0));
-      expect(keys.first.visemeId, 'rest');
-      expect(keys.last.visemeId, 'rest');
-      expect(keys.any((k) => k.visemeId != 'rest'), isTrue);
+      await service.dispose();
     });
   });
 }
