@@ -2,10 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../models/glossary_term.dart';
 import '../theme/design_tokens.dart';
+import '../widgets/retro_studio_widgets.dart';
 
 /// Reference glossary defining the 7 core lip-sync animation terms required
-/// by the CC 206 rubric.
-class GlossaryScreen extends StatelessWidget {
+/// by the CC 206 rubric, complete with a clean soft-filled pill search bar.
+class GlossaryScreen extends StatefulWidget {
   const GlossaryScreen({super.key});
 
   static const List<GlossaryTerm> terms = [
@@ -26,7 +27,7 @@ class GlossaryScreen extends StatelessWidget {
     ),
     GlossaryTerm(
       term: 'Hold',
-      definition: 'Keeping the same mouth shape active across multiple consecutive frames (>= 2 frames) so the pose reads clearly without flapping.',
+      definition: 'Keeping the same mouth shape active across multiple consecutive frames (≥ 2 frames) so the pose reads clearly without flapping.',
       example: 'Holding the "O" viseme from frame 18 through frame 22.',
     ),
     GlossaryTerm(
@@ -49,48 +50,175 @@ class GlossaryScreen extends StatelessWidget {
   ];
 
   @override
+  State<GlossaryScreen> createState() => _GlossaryScreenState();
+}
+
+class _GlossaryScreenState extends State<GlossaryScreen> {
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final primaryInk = DesignTokens.textPrimary(context);
+    final mutedInk = DesignTokens.textSecondary(context);
+
+    final filtered = GlossaryScreen.terms.where((item) {
+      if (_query.isEmpty) return true;
+      final q = _query.toLowerCase();
+      return item.term.toLowerCase().contains(q) ||
+          item.definition.toLowerCase().contains(q) ||
+          item.example.toLowerCase().contains(q);
+    }).toList();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Lip-Sync Glossary')),
-      body: ListView.builder(
-        padding: const EdgeInsets.all(DesignTokens.spacingMedium),
-        itemCount: terms.length,
-        itemBuilder: (context, index) {
-          final item = terms[index];
-          return Card(
-            margin: const EdgeInsets.only(bottom: DesignTokens.spacingSmall),
-            child: Padding(
-              padding: const EdgeInsets.all(DesignTokens.spacingMedium),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      body: SafeArea(
+        child: Column(
+          children: [
+            // Modern Studio Header with Tonal Back Button.
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                DesignTokens.screenHorizontalPadding,
+                10,
+                DesignTokens.screenHorizontalPadding,
+                10,
+              ),
+              child: Row(
                 children: [
-                  Text(
-                    item.term,
-                    style: textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: scheme.primary,
+                  RetroCircleIconButton(
+                    icon: Icons.arrow_back_rounded,
+                    tooltip: 'Back',
+                    variant: RetroStyleVariant.peach,
+                    onPressed: () => Navigator.maybePop(context),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'TERMINOLOGY',
+                          style: DesignTokens.sectionKickerStyle(context),
+                        ),
+                        Text(
+                          'Lip-Sync Glossary',
+                          style: textTheme.headlineMedium?.copyWith(
+                            color: primaryInk,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: DesignTokens.spacingXs),
-                  Text(item.definition, style: textTheme.bodyMedium),
-                  if (item.example.isNotEmpty) ...[
-                    const SizedBox(height: DesignTokens.spacingSmall),
-                    Text(
-                      'Example: ${item.example}',
-                      style: textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                        fontStyle: FontStyle.italic,
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
-          );
-        },
+
+            // Soft-filled Pill Search Bar without divider line.
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: DesignTokens.screenHorizontalPadding,
+              ),
+              child: RetroSearchPillBar(
+                controller: _searchController,
+                hintText: 'Filter 7 animation terms…',
+                onChanged: (val) => setState(() => _query = val.trim()),
+                onClear: () {
+                  _searchController.clear();
+                  setState(() => _query = '');
+                },
+              ),
+            ),
+
+            const SizedBox(height: 10),
+
+            Expanded(
+              child: filtered.isEmpty
+                  ? Center(
+                      child: Text(
+                        'No glossary terms match "$_query".',
+                        style: textTheme.bodyMedium?.copyWith(color: mutedInk),
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(
+                        DesignTokens.screenHorizontalPadding,
+                        6,
+                        DesignTokens.screenHorizontalPadding,
+                        DesignTokens.spacingLarge,
+                      ),
+                      itemCount: filtered.length,
+                      itemBuilder: (context, index) {
+                        final item = filtered[index];
+
+                        return StudioSurfaceCard(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: const BoxDecoration(
+                                      color: DesignTokens.orangeVibrant,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      item.term,
+                                      style: textTheme.titleMedium?.copyWith(
+                                        fontSize: 16,
+                                        color: primaryInk,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                item.definition,
+                                style: textTheme.bodyMedium?.copyWith(
+                                  color: primaryInk,
+                                ),
+                              ),
+                              if (item.example.isNotEmpty) ...[
+                                const SizedBox(height: 10),
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 9,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: DesignTokens.insetSurface(context),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    'Example: ${item.example}',
+                                    style: textTheme.bodySmall?.copyWith(
+                                      color: mutedInk,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }

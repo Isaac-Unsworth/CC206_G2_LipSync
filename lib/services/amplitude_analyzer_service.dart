@@ -160,18 +160,24 @@ class AmplitudeAnalyzerService {
   static Future<List<double>> extractAmplitudesFromWav(
     String path, {
     double windowMs = VisemeCatalog.defaultSampleWindowMs,
+    bool autoCalibrateQuietClips = true,
   }) async {
-    final result = await extractWavData(path, windowMs: windowMs);
+    final result = await extractWavData(
+      path,
+      windowMs: windowMs,
+      autoCalibrateQuietClips: autoCalibrateQuietClips,
+    );
     return result.amplitudesDb;
   }
 
-  /// Parses RIFF/WAVE headers and computes windowed RMS loudness in dBFS.
+  /// Parses RIFF/WAVE headers and computes windowed loudness in dBFS.
   ///
   /// Supports 8-bit unsigned, 16/24/32-bit signed PCM, and 32-bit IEEE float
   /// WAV files across mono or multi-channel recordings at any sample rate.
   static Future<WavExtractionResult> extractWavData(
     String path, {
     double windowMs = VisemeCatalog.defaultSampleWindowMs,
+    bool autoCalibrateQuietClips = true,
   }) async {
     final file = File(path);
     if (!await file.exists()) {
@@ -184,13 +190,18 @@ class AmplitudeAnalyzerService {
     }
 
     final bytes = await file.readAsBytes();
-    return extractWavDataFromBytes(bytes, windowMs: windowMs);
+    return extractWavDataFromBytes(
+      bytes,
+      windowMs: windowMs,
+      autoCalibrateQuietClips: autoCalibrateQuietClips,
+    );
   }
 
   /// Pure byte-level WAV parser (also directly testable in unit tests without I/O).
   static WavExtractionResult extractWavDataFromBytes(
     Uint8List bytes, {
     double windowMs = VisemeCatalog.defaultSampleWindowMs,
+    bool autoCalibrateQuietClips = true,
   }) {
     if (bytes.length < 44) {
       throw const FormatException(
@@ -281,9 +292,12 @@ class AmplitudeAnalyzerService {
       dataOffset,
       dataOffset + dataSize,
     );
-    final List<double> amplitudesDb = [];
+    final List<double> rawAmplitudesDb = [];
 
-    // Compute RMS energy over ~33ms windows and convert to dBFS (-100..0).
+    // Compute combined RMS + sine-equivalent peak loudness (`peak / sqrt(2)`)
+    // over ~33ms windows so high-crest human speech matches the live mic meter
+    // while pure sine waves and silence produce exact RMS dBFS readings.
+    const double invSqrt2 = 0.7071067811865476;
     for (
       int startFrame = 0;
       startFrame < totalSampleFrames;
@@ -291,6 +305,7 @@ class AmplitudeAnalyzerService {
     ) {
       final int endFrame = min(totalSampleFrames, startFrame + framesPerWindow);
       double sumSquares = 0.0;
+      double windowPeak = 0.0;
       int sampleCount = 0;
 
       for (int f = startFrame; f < endFrame; f++) {
@@ -303,6 +318,10 @@ class AmplitudeAnalyzerService {
             bitsPerSample: bitsPerSample,
             audioFormat: audioFormat,
           );
+          final double absSample = normalizedSample.abs();
+          if (absSample > windowPeak) {
+            windowPeak = absSample;
+          }
           sumSquares += normalizedSample * normalizedSample;
           sampleCount++;
         }
@@ -310,9 +329,16 @@ class AmplitudeAnalyzerService {
 
       if (sampleCount == 0) break;
       final double rms = sqrt(sumSquares / sampleCount);
-      final double dbfs = rms > 1e-5 ? (20.0 * log(rms) / ln10) : -100.0;
-      amplitudesDb.add(dbfs.clamp(-100.0, 0.0));
+      final double effectiveAmp = max(rms, windowPeak * invSqrt2);
+      final double dbfs = effectiveAmp > 1e-5
+          ? (20.0 * log(effectiveAmp) / ln10)
+          : -100.0;
+      rawAmplitudesDb.add(dbfs.clamp(-100.0, 0.0));
     }
+
+    final List<double> amplitudesDb = autoCalibrateQuietClips
+        ? calibrateQuietAmplitudes(rawAmplitudesDb)
+        : rawAmplitudesDb;
 
     final int durationMs = ((totalSampleFrames * 1000) / sampleRate).round();
     return WavExtractionResult(
@@ -321,6 +347,44 @@ class AmplitudeAnalyzerService {
       sampleRate: sampleRate,
       channels: numChannels,
     );
+  }
+
+  /// Auto-levels quiet speech dBFS envelopes (such as unnormalized imported
+  /// microphone WAVs peaking below `-14 dBFS`) while keeping quiet pauses in
+  /// `Rest / etc.` (`<= -44.5 dBFS`) and leaving flat background hum untouched.
+  static List<double> calibrateQuietAmplitudes(List<double> amplitudesDb) {
+    if (amplitudesDb.length < 3) return amplitudesDb;
+
+    double maxDb = -100.0;
+    for (final db in amplitudesDb) {
+      if (db > maxDb) maxDb = db;
+    }
+
+    // Skip clips that are already loud (>= -14 dBFS) or pure digital silence.
+    if (maxDb <= -72.0 || maxDb >= -14.0) {
+      return amplitudesDb;
+    }
+
+    final sorted = List<double>.from(amplitudesDb)..sort();
+    final double floorDb = sorted[(sorted.length * 0.15).floor()];
+
+    // Require at least 6 dB of dynamic speech modulation between quiet pauses
+    // and voiced peaks so flat room hum is never amplified into mouth movement.
+    if (maxDb - floorDb < 6.0) {
+      return amplitudesDb;
+    }
+
+    double gainDb = (-6.0 - maxDb).clamp(0.0, 34.0);
+    if (floorDb + gainDb > -44.5) {
+      gainDb = max(0.0, -44.5 - floorDb);
+    }
+    if (gainDb < 0.5) {
+      return amplitudesDb;
+    }
+
+    return amplitudesDb
+        .map((db) => db <= -95.0 ? db : (db + gainDb).clamp(-100.0, 0.0))
+        .toList();
   }
 
   /// Reads one PCM/Float sample and normalizes its amplitude to -1.0..1.0.

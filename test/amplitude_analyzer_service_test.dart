@@ -184,5 +184,64 @@ void main() {
       expect(parsed.amplitudesDb[0], lessThan(-90));
       expect(parsed.amplitudesDb[1], greaterThan(-10));
     });
+
+    test('Auto-calibrates quiet imported speech WAV across openness tiers without amplifying flat hum', () {
+      const int sampleRate = 16000;
+      // Quiet imported speech WAV peaking around -30 dBFS (amplitude ~1000 / 32768)
+      // with leading/trailing silence and soft -> medium -> loud syllables.
+      final List<int> quietSpeechSamples = [
+        ...List<int>.filled(2400, 0), // 150 ms silence
+        ...List<int>.generate(
+          2400,
+          (i) => (sin(2 * pi * 200 * i / sampleRate) * 260).round(),
+        ),
+        ...List<int>.generate(
+          2400,
+          (i) => (sin(2 * pi * 200 * i / sampleRate) * 550).round(),
+        ),
+        ...List<int>.generate(
+          2400,
+          (i) => (sin(2 * pi * 200 * i / sampleRate) * 1100).round(),
+        ),
+        ...List<int>.filled(2400, 0), // 150 ms silence
+      ];
+
+      final quietWav = _buildTestWavBytes(
+        sampleRate: sampleRate,
+        samples: quietSpeechSamples,
+      );
+      final parsedSpeech = AmplitudeAnalyzerService.extractWavDataFromBytes(
+        quietWav,
+      );
+      final speechKeys = AmplitudeAnalyzerService.analyzeAmplitudes(
+        amplitudesDb: parsedSpeech.amplitudesDb,
+        fps: 24,
+      );
+
+      expect(speechKeys.first.visemeId, 'rest');
+      expect(speechKeys.last.visemeId, 'rest');
+      expect(
+        speechKeys.any((k) => k.visemeId == 'o' || k.visemeId == 'wide_ai'),
+        isTrue,
+      );
+
+      // Flat steady -55 dBFS background hum (< 6 dB modulation) must stay Rest.
+      final List<int> flatHumSamples = List<int>.generate(
+        8000,
+        (i) => (sin(2 * pi * 60 * i / sampleRate) * 55).round(),
+      );
+      final humWav = _buildTestWavBytes(
+        sampleRate: sampleRate,
+        samples: flatHumSamples,
+      );
+      final parsedHum = AmplitudeAnalyzerService.extractWavDataFromBytes(
+        humWav,
+      );
+      final humKeys = AmplitudeAnalyzerService.analyzeAmplitudes(
+        amplitudesDb: parsedHum.amplitudesDb,
+        fps: 24,
+      );
+      expect(humKeys.every((k) => k.visemeId == 'rest'), isTrue);
+    });
   });
 }

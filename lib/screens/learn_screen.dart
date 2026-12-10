@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/lesson_card.dart';
 import '../theme/design_tokens.dart';
+import '../widgets/retro_studio_widgets.dart';
 
 /// Learn Mode screen presenting 5 concise animation lessons on lip-sync
 /// fundamentals, timing, anti-flapping holds, and consonant closures.
@@ -44,78 +45,175 @@ class LearnScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final primaryInk = DesignTokens.textPrimary(context);
+    final mutedInk = DesignTokens.textSecondary(context);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Learn Mode')),
-      body: ListView.builder(
-        padding: const EdgeInsets.all(DesignTokens.spacingMedium),
-        itemCount: lessons.length,
-        itemBuilder: (context, index) {
-          final lesson = lessons[index];
-          return Card(
-            margin: const EdgeInsets.only(bottom: DesignTokens.spacingMedium),
-            child: Padding(
-              padding: const EdgeInsets.all(DesignTokens.spacingMedium),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      body: SafeArea(
+        child: Column(
+          children: [
+            // Modern Studio Header with Tonal Back Button.
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                DesignTokens.screenHorizontalPadding,
+                10,
+                DesignTokens.screenHorizontalPadding,
+                6,
+              ),
+              child: Row(
                 children: [
-                  Text(
-                    lesson.title,
-                    style: textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: scheme.primary,
+                  RetroCircleIconButton(
+                    icon: Icons.arrow_back_rounded,
+                    tooltip: 'Back',
+                    variant: RetroStyleVariant.peach,
+                    onPressed: () => Navigator.maybePop(context),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'ANIMATOR GUIDES',
+                          style: DesignTokens.sectionKickerStyle(context),
+                        ),
+                        Text(
+                          'Learn Mode',
+                          style: textTheme.headlineMedium?.copyWith(
+                            color: primaryInk,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  if (lesson.summary.isNotEmpty) ...[
-                    const SizedBox(height: DesignTokens.spacingXs),
-                    Text(
-                      lesson.summary,
-                      style: textTheme.labelLarge?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: DesignTokens.spacingSmall),
-                  Text(lesson.content, style: textTheme.bodyMedium),
-                  if (lesson.animatorTip.isNotEmpty) ...[
-                    const SizedBox(height: DesignTokens.spacingMedium),
-                    Container(
-                      padding: const EdgeInsets.all(DesignTokens.spacingSmall),
-                      decoration: BoxDecoration(
-                        color: scheme.secondaryContainer.withAlpha(130),
-                        borderRadius: BorderRadius.circular(
-                          DesignTokens.borderRadiusSmall,
-                        ),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(
-                            Icons.lightbulb_outline,
-                            size: 18,
-                            color: scheme.onSecondaryContainer,
-                          ),
-                          const SizedBox(width: DesignTokens.spacingSmall),
-                          Expanded(
-                            child: Text(
-                              'Animator Tip: ${lesson.animatorTip}',
-                              style: textTheme.bodySmall?.copyWith(
-                                color: scheme.onSecondaryContainer,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
-          );
-        },
+            Expanded(
+              child: ListView.builder(
+                padding: const EdgeInsets.fromLTRB(
+                  DesignTokens.screenHorizontalPadding,
+                  10,
+                  DesignTokens.screenHorizontalPadding,
+                  DesignTokens.spacingLarge,
+                ),
+                itemCount: lessons.length,
+                itemBuilder: (context, index) {
+                  final lesson = lessons[index];
+
+                  return StudioSurfaceCard(
+                    margin: const EdgeInsets.only(bottom: 14),
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: DesignTokens.softOrangeTint(context),
+                                borderRadius: BorderRadius.circular(
+                                  DesignTokens.borderRadiusPill,
+                                ),
+                              ),
+                              child: Text(
+                                'LESSON 0${index + 1}',
+                                style: DesignTokens.monoStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: DesignTokens.iconBadgeForeground(
+                                    context,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          lesson.title,
+                          style: textTheme.titleLarge?.copyWith(
+                            fontSize: 17,
+                            color: primaryInk,
+                          ),
+                        ),
+                        if (lesson.summary.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            lesson.summary,
+                            style: textTheme.bodySmall?.copyWith(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: mutedInk,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 10),
+                        Text(
+                          lesson.content,
+                          style: textTheme.bodyMedium?.copyWith(
+                            color: primaryInk,
+                          ),
+                        ),
+                        if (lesson.animatorTip.isNotEmpty) ...[
+                          const SizedBox(height: 14),
+                          Container(
+                            padding: const EdgeInsets.all(13),
+                            decoration: BoxDecoration(
+                              color: DesignTokens.insetSurface(context),
+                              borderRadius: BorderRadius.circular(
+                                DesignTokens.borderRadiusSmall,
+                              ),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Padding(
+                                  padding: EdgeInsets.only(top: 1),
+                                  child: Icon(
+                                    Icons.lightbulb_outline_rounded,
+                                    size: 18,
+                                    color: DesignTokens.orangeVibrant,
+                                  ),
+                                ),
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: RichText(
+                                    text: TextSpan(
+                                      style: textTheme.bodySmall?.copyWith(
+                                        color: mutedInk,
+                                        height: 1.45,
+                                      ),
+                                      children: [
+                                        TextSpan(
+                                          text: 'Animator Tip: ',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            color: primaryInk,
+                                          ),
+                                        ),
+                                        TextSpan(text: lesson.animatorTip),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

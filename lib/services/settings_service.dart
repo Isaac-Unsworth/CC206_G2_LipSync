@@ -21,12 +21,12 @@ class SettingsService {
     final rawFps = prefs.getInt(_fpsKey) ?? 24;
     final fps = VisemeCatalog.supportedFps.contains(rawFps) ? rawFps : 24;
 
-    ThemeMode mode = ThemeMode.system;
+    ThemeMode mode = ThemeMode.light;
     final storedTheme = prefs.getString(_themeModeKey);
     if (storedTheme != null) {
       mode = ThemeMode.values.firstWhere(
         (m) => m.name == storedTheme,
-        orElse: () => ThemeMode.system,
+        orElse: () => ThemeMode.light,
       );
     } else if (prefs.containsKey(_legacyDarkModeKey)) {
       mode = (prefs.getBool(_legacyDarkModeKey) ?? false)

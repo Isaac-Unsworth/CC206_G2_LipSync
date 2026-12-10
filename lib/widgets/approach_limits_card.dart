@@ -2,10 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../config/viseme_catalog.dart';
 import '../theme/design_tokens.dart';
+import 'retro_studio_widgets.dart';
 
 /// Displays an honest summary of Approach A (Amplitude-based) lip sync,
 /// its smoothing/anticipation rules, its known limitations, and the local-only
-/// privacy guarantee.
+/// privacy guarantee in a clean elevated studio card.
 class ApproachLimitsCard extends StatelessWidget {
   final bool showPrivacyNote;
   final bool initiallyExpanded;
@@ -18,84 +19,150 @@ class ApproachLimitsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final primaryInk = DesignTokens.textPrimary(context);
+    final mutedInk = DesignTokens.textSecondary(context);
+    final chevronInk = DesignTokens.textPlaceholder(context);
+    final hairline = DesignTokens.hairlineColor(context);
+    final limitationAccent = DesignTokens.limitationLabelColor(context);
+    final badgeIconColor = DesignTokens.iconBadgeForeground(context);
 
-    return Card(
-      margin: EdgeInsets.zero,
-      child: ExpansionTile(
-        initiallyExpanded: initiallyExpanded,
-        leading: Icon(Icons.graphic_eq, color: scheme.primary),
-        title: Text(
-          VisemeCatalog.approachLabel,
-          style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
-        ),
-        subtitle: const Text(
-          'Maps WAV loudness (dBFS) to mouth openness with >=2-frame holds & 1-frame anticipation',
-        ),
-        childrenPadding: const EdgeInsets.fromLTRB(
-          DesignTokens.spacingMedium,
-          0,
-          DesignTokens.spacingMedium,
-          DesignTokens.spacingMedium,
-        ),
-        children: [
-          const Divider(),
-          Align(
-            alignment: Alignment.centerLeft,
+    return StudioSurfaceCard(
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          initiallyExpanded: initiallyExpanded,
+          tilePadding: const EdgeInsets.symmetric(
+            horizontal: DesignTokens.spacingMedium,
+            vertical: 6,
+          ),
+          textColor: primaryInk,
+          collapsedTextColor: primaryInk,
+          iconColor: chevronInk,
+          collapsedIconColor: chevronInk,
+          leading: Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: DesignTokens.softOrangeTint(context),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(
+              Icons.graphic_eq_rounded,
+              color: badgeIconColor,
+              size: 20,
+            ),
+          ),
+          title: Text(
+            VisemeCatalog.approachLabel,
+            style: textTheme.titleMedium?.copyWith(color: primaryInk),
+          ),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 2),
             child: Text(
-              'Known Method Limitations:',
-              style: textTheme.labelLarge?.copyWith(
-                color: scheme.error,
-                fontWeight: FontWeight.bold,
-              ),
+              'Loudness (dBFS) → mouth openness (≥2-fr hold, 1-fr anticipation)',
+              style: textTheme.bodySmall?.copyWith(color: mutedInk),
             ),
           ),
-          const SizedBox(height: DesignTokens.spacingXs),
-          ...VisemeCatalog.approachLimitations.map(
-            (limit) => Padding(
-              padding: const EdgeInsets.only(bottom: DesignTokens.spacingXs),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('• ', style: TextStyle(color: scheme.error)),
-                  Expanded(child: Text(limit, style: textTheme.bodySmall)),
-                ],
-              ),
-            ),
+          childrenPadding: const EdgeInsets.fromLTRB(
+            DesignTokens.spacingMedium,
+            0,
+            DesignTokens.spacingMedium,
+            DesignTokens.spacingMedium,
           ),
-          if (showPrivacyNote) ...[
-            const SizedBox(height: DesignTokens.spacingSmall),
-            Container(
-              padding: const EdgeInsets.all(DesignTokens.spacingSmall),
-              decoration: BoxDecoration(
-                color: scheme.secondaryContainer.withAlpha(120),
-                borderRadius: BorderRadius.circular(
-                  DesignTokens.borderRadiusSmall,
+          children: [
+            Divider(color: hairline, height: 18),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'KNOWN METHOD LIMITATIONS',
+                style: DesignTokens.sectionKickerStyle(
+                  context,
+                  color: limitationAccent,
                 ),
               ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    Icons.lock_outline,
-                    size: 18,
-                    color: scheme.onSecondaryContainer,
-                  ),
-                  const SizedBox(width: DesignTokens.spacingSmall),
-                  Expanded(
-                    child: Text(
-                      'Local-Only Privacy: All recordings, imported WAV clips, and dope sheets stay in local app storage on this device. No cloud APIs, uploads, or accounts are used.',
-                      style: textTheme.bodySmall?.copyWith(
-                        color: scheme.onSecondaryContainer,
+            ),
+            const SizedBox(height: DesignTokens.spacingSmall),
+            ...VisemeCatalog.approachLimitations.map(
+              (limit) => Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6, right: 8),
+                      child: Container(
+                        width: 5,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: limitationAccent,
+                          shape: BoxShape.circle,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                    Expanded(
+                      child: Text(
+                        limit,
+                        style: textTheme.bodyMedium?.copyWith(
+                          fontSize: 13,
+                          color: primaryInk,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
+            if (showPrivacyNote) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(
+                  color: DesignTokens.insetSurface(context),
+                  borderRadius: BorderRadius.circular(
+                    DesignTokens.borderRadiusSmall,
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(top: 1),
+                      child: Icon(
+                        Icons.lock_outline_rounded,
+                        size: 17,
+                        color: DesignTokens.orangeVibrant,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: RichText(
+                        text: TextSpan(
+                          style: textTheme.bodySmall?.copyWith(
+                            color: mutedInk,
+                            height: 1.45,
+                          ),
+                          children: [
+                            TextSpan(
+                              text: 'Local-Only Privacy: ',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: primaryInk,
+                              ),
+                            ),
+                            const TextSpan(
+                              text: 'All recordings, imported WAV clips, and dope sheets stay in local app storage on this device. No cloud APIs, uploads, or accounts are used.',
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

@@ -11,7 +11,7 @@ class AppSettings {
 
   const AppSettings({
     this.defaultFps = 24,
-    this.themeMode = ThemeMode.system,
+    this.themeMode = ThemeMode.light,
     this.reduceMotion = false,
   });
 

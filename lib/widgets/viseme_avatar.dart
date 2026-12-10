@@ -39,11 +39,11 @@ class VisemeAvatar extends StatelessWidget {
           alignment: Alignment.center,
           padding: const EdgeInsets.all(DesignTokens.spacingSmall),
           decoration: BoxDecoration(
-            color: shape.timelineColor.withAlpha(45),
+            color: shape.timelineColor.withAlpha(32),
             borderRadius: BorderRadius.circular(DesignTokens.borderRadius),
             border: Border.all(
-              color: shape.timelineColor,
-              width: DesignTokens.borderWidth,
+              color: shape.timelineColor.withAlpha(110),
+              width: 1.0,
             ),
           ),
           child: Column(
@@ -58,13 +58,15 @@ class VisemeAvatar extends StatelessWidget {
               Text(
                 shape.label,
                 textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.titleSmall
-                    ?.copyWith(fontWeight: FontWeight.bold),
+                style: Theme.of(context).textTheme.titleSmall,
               ),
               Text(
                 '(${shape.id})',
                 textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodySmall,
+                style: DesignTokens.monoStyle(
+                  fontSize: 11,
+                  color: DesignTokens.textSecondary(context),
+                ),
               ),
             ],
           ),
@@ -77,21 +79,14 @@ class VisemeAvatar extends StatelessWidget {
     return Container(
       width: size,
       height: size,
-      padding: const EdgeInsets.all(DesignTokens.spacingSmall),
+      padding: const EdgeInsets.all(DesignTokens.spacingMedium),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: DesignTokens.insetSurface(context),
         borderRadius: BorderRadius.circular(DesignTokens.borderRadiusLarge),
         border: Border.all(
-          color: shape.timelineColor,
-          width: DesignTokens.borderWidth * 2,
+          color: DesignTokens.hairlineColor(context),
+          width: DesignTokens.borderWidth,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withAlpha(20),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
       ),
       child: image,
     );

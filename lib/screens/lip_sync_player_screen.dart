@@ -10,16 +10,18 @@ import '../models/lip_sync_session.dart';
 import '../services/amplitude_analyzer_service.dart';
 import '../services/session_storage_service.dart';
 import '../theme/design_tokens.dart';
+import '../widgets/retro_studio_widgets.dart';
 import '../widgets/viseme_avatar.dart';
 import '../widgets/viseme_timeline.dart';
 import 'export_screen.dart';
 
-/// Synchronized lip-sync preview player powered by `just_audio`.
+/// Synchronized Modern Studio lip-sync preview player powered by `just_audio`.
 ///
-/// Drives the instant-switching Preston Blair mouth preview, timeline playhead,
-/// and `floor(time_seconds * fps)` frame readout from a single source of truth:
-/// `_player.positionStream`. Supports scrub, frame-stepping, `0.5x` slow-mo,
-/// `24`/`30` FPS switching, and A–B loop selection (`setClip` + `LoopMode.one`).
+/// Drives the instant-switching Preston Blair mouth preview, Curved Timeline
+/// playhead, pill scrollbar, and `floor(time_seconds * fps)` tabular-mono frame
+/// readout from a single source of truth: `_player.positionStream`.
+/// Supports scrub, `-1/+1` frame-stepping, mute/unmute, `0.5x` slow-mo,
+/// `24`/`30` fps switching, and A–B loop selection (`setClip` + `LoopMode.one`).
 class LipSyncPlayerScreen extends StatefulWidget {
   final LipSyncSession session;
 
@@ -46,6 +48,7 @@ class _LipSyncPlayerScreenState extends State<LipSyncPlayerScreen> {
   bool _isPlaying = false;
   ProcessingState _processingState = ProcessingState.idle;
   bool _isSlowMo = false;
+  bool _isMuted = false;
   bool _isReanalyzingFps = false;
   String? _audioLoadError;
 
@@ -58,6 +61,9 @@ class _LipSyncPlayerScreenState extends State<LipSyncPlayerScreen> {
   void initState() {
     super.initState();
     _session = widget.session;
+    if (_session.durationMs > 0) {
+      _fullDuration = Duration(milliseconds: _session.durationMs);
+    }
     _currentVisemeId = AmplitudeAnalyzerService.visemeAtFrame(
       _session.mouthTrack,
       0,
@@ -80,6 +86,7 @@ class _LipSyncPlayerScreenState extends State<LipSyncPlayerScreen> {
       }
 
       final loadedDuration = await _player.setFilePath(_session.audioPath);
+      await _player.setVolume(_isMuted ? 0.0 : 1.0);
       if (mounted && loadedDuration != null) {
         setState(() {
           _fullDuration = loadedDuration;
@@ -87,8 +94,6 @@ class _LipSyncPlayerScreenState extends State<LipSyncPlayerScreen> {
       }
 
       _durationSub = _player.durationStream.listen((d) {
-        // Ignore clipped sub-durations while an A-B clip is active so the
-        // master timeline keeps showing the full dialogue clip.
         if (!mounted || d == null || _isLoopClipActive) return;
         setState(() {
           _fullDuration = d;
@@ -97,9 +102,6 @@ class _LipSyncPlayerScreenState extends State<LipSyncPlayerScreen> {
 
       _positionSub = _player.positionStream.listen((rawPos) {
         if (!mounted) return;
-        // When `setClip(start: A, end: B)` is active, `just_audio` reports
-        // positions relative to `A` (0..B-A). Add `_loopStart` back so frame
-        // numbers, mouth shapes, and the timeline playhead remain absolute.
         final effectivePos = (_isLoopClipActive && _loopStart != null)
             ? (_loopStart! + rawPos)
             : rawPos;
@@ -121,7 +123,6 @@ class _LipSyncPlayerScreenState extends State<LipSyncPlayerScreen> {
           _processingState = state.processingState;
         });
 
-        // Auto-pause at the end of an unlooped clip so pressing Play replays cleanly.
         if (state.processingState == ProcessingState.completed &&
             !_isLoopClipActive &&
             state.playing) {
@@ -151,20 +152,21 @@ class _LipSyncPlayerScreenState extends State<LipSyncPlayerScreen> {
 
   /// Seeks to an absolute timestamp on the clip, translating for active `setClip` offsets.
   Future<void> _seekAbsolute(Duration target) async {
-    if (_audioLoadError != null) return;
     final maxMs = max(0, _fullDuration.inMilliseconds);
     Duration clamped = Duration(
       milliseconds: target.inMilliseconds.clamp(0, maxMs),
     );
 
-    if (_isLoopClipActive && _loopStart != null && _loopEnd != null) {
-      final inMs = _loopStart!.inMilliseconds;
-      final outMs = _loopEnd!.inMilliseconds;
-      final clippedMs = clamped.inMilliseconds.clamp(inMs, outMs);
-      clamped = Duration(milliseconds: clippedMs);
-      await _player.seek(clamped - _loopStart!);
-    } else {
-      await _player.seek(clamped);
+    if (_audioLoadError == null) {
+      if (_isLoopClipActive && _loopStart != null && _loopEnd != null) {
+        final inMs = _loopStart!.inMilliseconds;
+        final outMs = _loopEnd!.inMilliseconds;
+        final clippedMs = clamped.inMilliseconds.clamp(inMs, outMs);
+        clamped = Duration(milliseconds: clippedMs);
+        await _player.seek(clamped - _loopStart!);
+      } else {
+        await _player.seek(clamped);
+      }
     }
 
     if (mounted) {
@@ -181,7 +183,6 @@ class _LipSyncPlayerScreenState extends State<LipSyncPlayerScreen> {
       await _player.pause();
     }
     final nextFrame = max(0, _currentFrame + deltaFrames);
-    // Add +1 ms inside the target frame bucket so integer truncation lands cleanly on `nextFrame`.
     final targetMs = ((nextFrame * 1000) / _session.fps).ceil();
     await _seekAbsolute(Duration(milliseconds: targetMs));
   }
@@ -198,6 +199,17 @@ class _LipSyncPlayerScreenState extends State<LipSyncPlayerScreen> {
         );
       }
       await _player.play();
+    }
+  }
+
+  /// Toggles audio mute/unmute while keeping visual mouth sync active.
+  Future<void> _toggleMute() async {
+    final nextMuted = !_isMuted;
+    setState(() {
+      _isMuted = nextMuted;
+    });
+    if (_audioLoadError == null) {
+      await _player.setVolume(nextMuted ? 0.0 : 1.0);
     }
   }
 
@@ -328,7 +340,7 @@ class _LipSyncPlayerScreenState extends State<LipSyncPlayerScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not re-analyze at $newFps FPS: $e')),
+          SnackBar(content: Text('Could not re-analyze at $newFps fps: $e')),
         );
       }
     } finally {
@@ -354,166 +366,353 @@ class _LipSyncPlayerScreenState extends State<LipSyncPlayerScreen> {
     final shape = VisemeCatalog.getShape(_currentVisemeId);
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final primaryInk = DesignTokens.textPrimary(context);
+    final mutedInk = DesignTokens.textSecondary(context);
+    final hairline = DesignTokens.hairlineColor(context);
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(_session.name),
-        actions: [
-          IconButton(
-            tooltip: 'Export Dope Sheet',
-            icon: const Icon(Icons.ios_share),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => ExportScreen(session: _session),
-              ),
-            ),
-          ),
-        ],
-      ),
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: DesignTokens.spacingMedium,
-            vertical: DesignTokens.spacingSmall,
+          padding: const EdgeInsets.fromLTRB(
+            DesignTokens.screenHorizontalPadding,
+            10,
+            DesignTokens.screenHorizontalPadding,
+            10,
           ),
           child: Column(
             children: [
-              if (_isReanalyzingFps) const LinearProgressIndicator(),
-
-              // Top FPS switcher + active viseme badge bar.
+              // Top Navigation Bar: Tonal Back + Session Name + Segmented FPS + Export.
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  SegmentedButton<int>(
-                    segments: VisemeCatalog.supportedFps
-                        .map(
-                          (fps) => ButtonSegment<int>(
-                            value: fps,
-                            label: Text('$fps FPS'),
-                          ),
-                        )
-                        .toList(),
-                    selected: {_session.fps},
-                    onSelectionChanged: _isReanalyzingFps
-                        ? null
-                        : (sel) => _changeFps(sel.first),
+                  RetroCircleIconButton(
+                    icon: Icons.arrow_back_rounded,
+                    tooltip: 'Back to Projects',
+                    variant: RetroStyleVariant.peach,
+                    onPressed: () => Navigator.maybePop(context),
                   ),
-                  Chip(
-                    avatar: CircleAvatar(
-                      backgroundColor: shape.timelineColor,
-                      radius: 7,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _session.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.titleMedium?.copyWith(
+                            color: primaryInk,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          '${_session.mouthTrack.length} keys • Approach A',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: DesignTokens.monoStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: mutedInk,
+                          ),
+                        ),
+                      ],
                     ),
-                    label: Text(
-                      'Shape: ${shape.label}',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(width: 6),
+                  RetroFpsPillSelector(
+                    selectedFps: _session.fps,
+                    onChanged: _isReanalyzingFps ? null : _changeFps,
+                  ),
+                  const SizedBox(width: 6),
+                  RetroCircleIconButton(
+                    icon: Icons.ios_share_rounded,
+                    tooltip: 'Export Dope Sheet',
+                    variant: RetroStyleVariant.peach,
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ExportScreen(session: _session),
+                      ),
                     ),
                   ),
                 ],
               ),
 
-              // Main mouth preview + large readable Frame & Timecode readout.
-              Expanded(
-                child: _audioLoadError != null
-                    ? Center(
-                        child: Card(
-                          color: scheme.errorContainer,
-                          child: Padding(
-                            padding: const EdgeInsets.all(
-                              DesignTokens.spacingMedium,
-                            ),
-                            child: Text(
-                              _audioLoadError!,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: scheme.onErrorContainer),
-                            ),
+              if (_isReanalyzingFps) ...[
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: const LinearProgressIndicator(minHeight: 3),
+                ),
+              ],
+
+              const SizedBox(height: 12),
+
+              // Studio Readout Card: Tabular-Mono FRAME + Shape Pill on Left, TIME on Right.
+              StudioSurfaceCard(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'FRAME',
+                            style: DesignTokens.sectionKickerStyle(context),
                           ),
-                        ),
-                      )
-                    : Center(
-                        child: SingleChildScrollView(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
+                          const SizedBox(height: 2),
+                          Row(
                             children: [
-                              VisemeAvatar(
-                                shape: shape,
-                                size: DesignTokens.playerMouthSize,
-                              ),
-                              const SizedBox(
-                                height: DesignTokens.spacingMedium,
-                              ),
                               Text(
-                                'Frame $_currentFrame',
-                                style: textTheme.headlineMedium?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
+                                _currentFrame.toString().padLeft(3, '0'),
+                                style: DesignTokens.monoStyle(
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.w700,
+                                  color: primaryInk,
                                 ),
                               ),
-                              const SizedBox(height: DesignTokens.spacingXs),
-                              Text(
-                                '${_formatPreciseTime(_position)} / ${_formatPreciseTime(_fullDuration)}',
-                                style: textTheme.bodyMedium?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
+                              const SizedBox(width: 10),
+                              Flexible(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: DesignTokens.insetSurface(context),
+                                    borderRadius: BorderRadius.circular(
+                                      DesignTokens.borderRadiusPill,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        width: 8,
+                                        height: 8,
+                                        decoration: BoxDecoration(
+                                          color: shape.timelineColor,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          shape.label,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: textTheme.labelMedium
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w600,
+                                                color: primaryInk,
+                                              ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ],
                           ),
+                        ],
+                      ),
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          'TIME',
+                          style: DesignTokens.sectionKickerStyle(context),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          _formatStudioClock(_position),
+                          style: DesignTokens.monoStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w600,
+                            color: primaryInk,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+
+              // Center Hero Mouth Art Stage (frameless clean presentation using original PNGs).
+              Expanded(
+                child: _audioLoadError != null
+                    ? Center(
+                        child: StudioSurfaceCard(
+                          backgroundColor: scheme.errorContainer,
+                          padding: const EdgeInsets.all(
+                            DesignTokens.spacingMedium,
+                          ),
+                          child: Text(
+                            _audioLoadError!,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: scheme.onErrorContainer),
+                          ),
+                        ),
+                      )
+                    : Center(
+                        child: VisemeAvatar(
+                          shape: shape,
+                          size: DesignTokens.playerMouthSize,
+                          showBorder: false,
                         ),
                       ),
               ),
 
-              // Scrub slider.
-              Slider(
-                value: min(
-                  _position.inMilliseconds.toDouble(),
-                  max(1.0, _fullDuration.inMilliseconds.toDouble()),
+              // Precision Studio Orange Scrub Slider.
+              SliderTheme(
+                data: Theme.of(context).sliderTheme.copyWith(
+                  overlayShape: const RoundSliderOverlayShape(
+                    overlayRadius: 14,
+                  ),
                 ),
-                max: max(1.0, _fullDuration.inMilliseconds.toDouble()),
-                onChanged: (val) =>
-                    _seekAbsolute(Duration(milliseconds: val.round())),
+                child: Slider(
+                  value: min(
+                    _position.inMilliseconds.toDouble(),
+                    max(1.0, _fullDuration.inMilliseconds.toDouble()),
+                  ),
+                  max: max(1.0, _fullDuration.inMilliseconds.toDouble()),
+                  onChanged: (val) =>
+                      _seekAbsolute(Duration(milliseconds: val.round())),
+                ),
               ),
 
-              // Primary transport controls (Frame -1, Play/Pause, Frame +1, 0.5x Slow-Mo).
+              // Hero Transport Row: Mute, -1 fr, Studio Orange Play/Pause Circle (white icon), +1 fr, 0.5x Pill.
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  IconButton.outlined(
-                    tooltip: 'Previous Frame',
-                    icon: const Icon(Icons.skip_previous),
+                  RetroCircleIconButton(
+                    icon: _isMuted
+                        ? Icons.volume_off_rounded
+                        : Icons.volume_up_rounded,
+                    tooltip: _isMuted ? 'Unmute Audio' : 'Mute Audio',
+                    variant: _isMuted
+                        ? RetroStyleVariant.outlined
+                        : RetroStyleVariant.peach,
+                    onPressed: _toggleMute,
+                  ),
+                  RetroDoubleChevronButton(
+                    isForward: false,
+                    tooltip: 'Previous Frame (-1)',
+                    subLabel: '-1 fr',
                     onPressed: () => _stepFrames(-1),
                   ),
-                  FilledButton.icon(
-                    onPressed: _togglePlayPause,
-                    icon: Icon(_isPlaying ? Icons.pause : Icons.play_arrow),
-                    label: Text(_isPlaying ? 'Pause' : 'Play'),
+
+                  // Primary Vibrant Studio Orange Play / Pause Circle (74x74 dp, crisp white icon).
+                  Semantics(
+                    button: true,
+                    label: _isPlaying ? 'Pause' : 'Play',
+                    child: Tooltip(
+                      message: _isPlaying ? 'Pause' : 'Play',
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: _togglePlayPause,
+                          child: Container(
+                            width: 74,
+                            height: 74,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: DesignTokens.orangeVibrant,
+                              shape: BoxShape.circle,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: DesignTokens.orangeVibrant.withAlpha(
+                                    65,
+                                  ),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
+                            ),
+                            child: Icon(
+                              _isPlaying
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                              size: 40,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-                  IconButton.outlined(
-                    tooltip: 'Next Frame',
-                    icon: const Icon(Icons.skip_next),
+
+                  RetroDoubleChevronButton(
+                    isForward: true,
+                    tooltip: 'Next Frame (+1)',
+                    subLabel: '+1 fr',
                     onPressed: () => _stepFrames(1),
                   ),
-                  FilterChip(
-                    label: const Text('0.5x Slow'),
-                    avatar: const Icon(Icons.slow_motion_video, size: 18),
+
+                  // 0.5x Slow-Motion Pill Toggle (>= 48x48 dp, white text on orange when active).
+                  Semantics(
+                    button: true,
                     selected: _isSlowMo,
-                    onSelected: (_) => _toggleSlowMo(),
+                    label: '0.5x Slow Motion',
+                    child: Tooltip(
+                      message: '0.5x Slow Motion',
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(
+                            DesignTokens.borderRadiusPill,
+                          ),
+                          onTap: _toggleSlowMo,
+                          child: Container(
+                            constraints: const BoxConstraints(
+                              minWidth: 56,
+                              minHeight: DesignTokens.minTouchTarget,
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: _isSlowMo
+                                  ? DesignTokens.orangeVibrant
+                                  : DesignTokens.insetSurface(context),
+                              borderRadius: BorderRadius.circular(
+                                DesignTokens.borderRadiusPill,
+                              ),
+                              border: Border.all(
+                                color: _isSlowMo
+                                    ? DesignTokens.orangeVibrant
+                                    : hairline,
+                                width: 1.0,
+                              ),
+                            ),
+                            child: Text(
+                              '0.5x',
+                              style: DesignTokens.monoStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: _isSlowMo ? Colors.white : primaryInk,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),
 
-              const SizedBox(height: DesignTokens.spacingSmall),
+              const SizedBox(height: 6),
 
-              // A-B Loop Selection controls (`setClip` + `LoopMode.one`).
-              _buildLoopSelectionBar(scheme),
+              // Compact A–B Loop Pill Controls (`setClip` + `LoopMode.one`).
+              _buildLoopSelectionStrip(),
 
-              const SizedBox(height: DesignTokens.spacingSmall),
-
-              // Scrollable color-coded viseme exposure timeline with moving playhead.
+              // Curved Viseme Timeline + Tonal Pill Scrollbar.
               VisemeTimeline(
                 mouthTrack: _session.mouthTrack,
                 position: _position,
@@ -531,8 +730,8 @@ class _LipSyncPlayerScreenState extends State<LipSyncPlayerScreen> {
     );
   }
 
-  /// Renders A–B loop selection buttons (`Set A`, `Set B & Loop`, toggle, clear).
-  Widget _buildLoopSelectionBar(ColorScheme scheme) {
+  /// Renders A–B loop selection pills (`Set A`, `Set B`, `Loop A–B`, and clear).
+  Widget _buildLoopSelectionStrip() {
     final hasValidRange =
         _loopStart != null && _loopEnd != null && _loopEnd! > _loopStart!;
     final labelA = _loopStart != null
@@ -548,35 +747,114 @@ class _LipSyncPlayerScreenState extends State<LipSyncPlayerScreen> {
       alignment: WrapAlignment.center,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        OutlinedButton(onPressed: _setLoopIn, child: Text(labelA)),
-        OutlinedButton(onPressed: _setLoopOutAndEnable, child: Text(labelB)),
+        _buildCompactLoopPill(
+          label: labelA,
+          activeOrange: false,
+          hasMarker: _loopStart != null,
+          onTap: _setLoopIn,
+        ),
+        _buildCompactLoopPill(
+          label: labelB,
+          activeOrange: false,
+          hasMarker: _loopEnd != null,
+          onTap: _setLoopOutAndEnable,
+        ),
         if (hasValidRange)
-          FilterChip(
-            label: const Text('Loop A–B'),
-            selected: _isLoopClipActive,
-            onSelected: (enable) {
-              if (enable) {
-                _enableLoopClip(_loopStart!, _loopEnd!);
-              } else {
+          _buildCompactLoopPill(
+            label: _isLoopClipActive ? 'Loop A–B On' : 'Loop A–B Off',
+            activeOrange: _isLoopClipActive,
+            hasMarker: true,
+            onTap: () {
+              if (_isLoopClipActive) {
                 _disableLoopClip(clearMarkers: false);
+              } else {
+                _enableLoopClip(_loopStart!, _loopEnd!);
               }
             },
           ),
         if (_loopStart != null || _loopEnd != null)
-          IconButton(
+          RetroCircleIconButton(
+            icon: Icons.close_rounded,
             tooltip: 'Clear Loop Selection',
-            icon: Icon(Icons.close, color: scheme.error),
+            variant: RetroStyleVariant.peach,
             onPressed: () => _disableLoopClip(clearMarkers: true),
           ),
       ],
     );
   }
 
-  String _formatPreciseTime(Duration d) {
+  Widget _buildCompactLoopPill({
+    required String label,
+    required bool activeOrange,
+    required bool hasMarker,
+    required VoidCallback onTap,
+  }) {
+    final primaryInk = DesignTokens.textPrimary(context);
+    final mutedInk = DesignTokens.textSecondary(context);
+    final hairline = DesignTokens.hairlineColor(context);
+
+    final Color bg;
+    final Color fg;
+    final Color borderColor;
+
+    if (activeOrange) {
+      bg = DesignTokens.orangeVibrant;
+      fg = Colors.white;
+      borderColor = DesignTokens.orangeVibrant;
+    } else if (hasMarker) {
+      bg = DesignTokens.softOrangeTint(context);
+      fg = DesignTokens.orangeVibrant;
+      borderColor = DesignTokens.orangeVibrant.withAlpha(80);
+    } else {
+      bg = DesignTokens.insetSurface(context);
+      fg = mutedInk;
+      borderColor = hairline;
+    }
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(DesignTokens.borderRadiusPill),
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: DesignTokens.minTouchTarget,
+          ),
+          child: Center(
+            widthFactor: 1.0,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(
+                  DesignTokens.borderRadiusPill,
+                ),
+                border: Border.all(color: borderColor, width: 1.0),
+              ),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontFamily: DesignTokens.sansFontFamily,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: hasMarker || activeOrange ? fg : primaryInk,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Formats playback time in clean tabular-mono `00:34.59` (`mm:ss.cs`).
+  String _formatStudioClock(Duration d) {
     final mins = d.inMinutes.remainder(60).toString().padLeft(2, '0');
     final secs = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    final tenths = ((d.inMilliseconds.remainder(1000)) ~/ 100).toString();
-    return '$mins:$secs.$tenths';
+    final centis = ((d.inMilliseconds.remainder(1000)) ~/ 10)
+        .toString()
+        .padLeft(2, '0');
+    return '$mins:$secs.$centis';
   }
 
   String _formatShortTime(Duration d) {

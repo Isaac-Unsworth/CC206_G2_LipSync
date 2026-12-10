@@ -6,10 +6,12 @@ import '../models/viseme_key.dart';
 import '../services/amplitude_analyzer_service.dart';
 import '../services/export_service.dart';
 import '../theme/design_tokens.dart';
+import '../widgets/retro_studio_widgets.dart';
 import '../widgets/viseme_avatar.dart';
 
 /// Displays an interactive exposure-sheet (dope sheet) preview at selectable
-/// `24` or `30` FPS and exports/shares the track as **CSV**, **JSON**, or **PDF**.
+/// `24` or `30` fps and exports/shares the track as **PDF**, **CSV**, or **JSON**
+/// using clean modern studio surfaces and tabular monospace numerals.
 class ExportScreen extends StatefulWidget {
   final LipSyncSession session;
 
@@ -31,9 +33,6 @@ class _ExportScreenState extends State<ExportScreen> {
   }
 
   /// Switches the dope-sheet preview between 24 and 30 FPS.
-  ///
-  /// Re-extracts WAV amplitudes when the local WAV file is available; otherwise
-  /// rescales existing keyframe numbers proportionally.
   Future<void> _switchPreviewFps(int targetFps) async {
     if (targetFps == _previewSession.fps || _isBusy) return;
     setState(() => _isBusy = true);
@@ -69,7 +68,7 @@ class _ExportScreenState extends State<ExportScreen> {
       });
     } catch (e) {
       if (mounted) {
-        _showError('Could not rebuild preview at $targetFps FPS: $e');
+        _showError('Could not rebuild preview at $targetFps fps: $e');
       }
     } finally {
       if (mounted) setState(() => _isBusy = false);
@@ -98,241 +97,321 @@ class _ExportScreenState extends State<ExportScreen> {
   Widget build(BuildContext context) {
     final rows = ExportService.buildRows(_previewSession);
     final textTheme = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
+    final primaryInk = DesignTokens.textPrimary(context);
+    final mutedInk = DesignTokens.textSecondary(context);
+    final hairline = DesignTokens.hairlineColor(context);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Dope Sheet Preview & Export')),
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(DesignTokens.spacingMedium),
+          padding: const EdgeInsets.fromLTRB(
+            DesignTokens.screenHorizontalPadding,
+            10,
+            DesignTokens.screenHorizontalPadding,
+            16,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (_isBusy) const LinearProgressIndicator(),
-
-              // Session summary + 24/30 FPS dope-sheet selector.
+              // Modern Studio Header: Tonal Back + Dope Sheet title + Segmented 24/30 fps.
               Row(
                 children: [
+                  RetroCircleIconButton(
+                    icon: Icons.arrow_back_rounded,
+                    tooltip: 'Back',
+                    variant: RetroStyleVariant.peach,
+                    onPressed: () => Navigator.maybePop(context),
+                  ),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          _previewSession.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
+                          'Dope Sheet',
+                          style: textTheme.headlineSmall?.copyWith(
+                            fontSize: 22,
+                            color: primaryInk,
                           ),
                         ),
                         Text(
-                          '${rows.length} keyframes • ${_previewSession.method}',
-                          style: textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
+                          '${_previewSession.name} • ${rows.length} keys',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: DesignTokens.monoStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: mutedInk,
                           ),
                         ),
                       ],
                     ),
                   ),
-                  SegmentedButton<int>(
-                    segments: VisemeCatalog.supportedFps
-                        .map(
-                          (fps) => ButtonSegment<int>(
-                            value: fps,
-                            label: Text('$fps FPS'),
-                          ),
-                        )
-                        .toList(),
-                    selected: {_previewSession.fps},
-                    onSelectionChanged: _isBusy
-                        ? null
-                        : (sel) => _switchPreviewFps(sel.first),
+                  const SizedBox(width: 8),
+                  RetroFpsPillSelector(
+                    selectedFps: _previewSession.fps,
+                    onChanged: _isBusy ? null : _switchPreviewFps,
                   ),
                 ],
               ),
-              const SizedBox(height: DesignTokens.spacingMedium),
 
-              // Table column headers.
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: DesignTokens.spacingMedium,
-                  vertical: DesignTokens.spacingSmall,
+              if (_isBusy) ...[
+                const SizedBox(height: DesignTokens.spacingSmall),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: const LinearProgressIndicator(minHeight: 3),
                 ),
-                decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(
-                    DesignTokens.borderRadiusSmall,
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 64,
-                      child: Text(
-                        'Frame',
-                        style: textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 68,
-                      child: Text(
-                        'Time',
-                        style: textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 56,
-                      child: Text(
-                        'Hold',
-                        style: textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        'Preston Blair Shape',
-                        style: textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: DesignTokens.spacingXs),
+              ],
 
-              // Scrollable exposure-sheet rows.
+              const SizedBox(height: 14),
+
+              // Elevated Exposure Sheet Preview Table.
               Expanded(
-                child: rows.isEmpty
-                    ? const Center(
-                        child: Text('No keyframes available to export.'),
-                      )
-                    : ListView.separated(
-                        itemCount: rows.length,
-                        separatorBuilder: (_, _) => const Divider(height: 1),
-                        itemBuilder: (context, index) {
-                          final row = rows[index];
-                          final shape = VisemeCatalog.getShape(row.visemeId);
-
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: DesignTokens.spacingMedium,
-                              vertical: DesignTokens.spacingSmall,
+                child: StudioSurfaceCard(
+                  child: Column(
+                    children: [
+                      // Tinted Inset Table Column Header Bar.
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: DesignTokens.spacingMedium,
+                          vertical: 11,
+                        ),
+                        decoration: BoxDecoration(
+                          color: DesignTokens.insetSurface(context),
+                          border: Border(
+                            bottom: BorderSide(color: hairline, width: 1.0),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 58,
+                              child: Text(
+                                'FRAME',
+                                style: DesignTokens.sectionKickerStyle(context),
+                              ),
                             ),
-                            child: Row(
-                              children: [
-                                SizedBox(
-                                  width: 64,
-                                  child: Text(
-                                    'f${row.frame}',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontFeatures: [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                SizedBox(
-                                  width: 68,
-                                  child: Text(
-                                    '${row.timeSeconds.toStringAsFixed(2)}s',
-                                    style: const TextStyle(
-                                      fontFeatures: [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                SizedBox(
-                                  width: 56,
-                                  child: Text('${row.holdFrames}f'),
-                                ),
-                                Container(
-                                  width: 10,
-                                  height: 28,
-                                  decoration: BoxDecoration(
-                                    color: shape.timelineColor,
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                ),
-                                const SizedBox(
-                                  width: DesignTokens.spacingSmall,
-                                ),
-                                VisemeAvatar(
-                                  shape: shape,
-                                  size: 36,
-                                  showBorder: false,
-                                ),
-                                const SizedBox(
-                                  width: DesignTokens.spacingSmall,
-                                ),
-                                Expanded(
-                                  child: Text(
-                                    '${shape.label} (${row.visemeId})',
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ],
+                            SizedBox(
+                              width: 68,
+                              child: Text(
+                                'TIME',
+                                style: DesignTokens.sectionKickerStyle(context),
+                              ),
                             ),
-                          );
-                        },
+                            Expanded(
+                              child: Text(
+                                'MOUTH SHAPE',
+                                style: DesignTokens.sectionKickerStyle(context),
+                              ),
+                            ),
+                            SizedBox(
+                              width: 54,
+                              child: Text(
+                                'HOLD',
+                                textAlign: TextAlign.end,
+                                style: DesignTokens.sectionKickerStyle(context),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
+
+                      // Scrollable Keyframe Rows.
+                      Expanded(
+                        child: rows.isEmpty
+                            ? Center(
+                                child: Text(
+                                  'No keyframes available to export.',
+                                  style: textTheme.bodyMedium?.copyWith(
+                                    color: mutedInk,
+                                  ),
+                                ),
+                              )
+                            : ListView.separated(
+                                itemCount: rows.length,
+                                separatorBuilder: (_, _) =>
+                                    Divider(height: 1, color: hairline),
+                                itemBuilder: (context, index) {
+                                  final row = rows[index];
+                                  final shape = VisemeCatalog.getShape(
+                                    row.visemeId,
+                                  );
+
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: DesignTokens.spacingMedium,
+                                      vertical: 9,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        SizedBox(
+                                          width: 58,
+                                          child: Text(
+                                            row.frame.toString().padLeft(
+                                              3,
+                                              '0',
+                                            ),
+                                            style: DesignTokens.monoStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: primaryInk,
+                                            ),
+                                          ),
+                                        ),
+                                        SizedBox(
+                                          width: 68,
+                                          child: Text(
+                                            '${row.timeSeconds.toStringAsFixed(2)}s',
+                                            style: DesignTokens.monoStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w500,
+                                              color: mutedInk,
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          child: Row(
+                                            children: [
+                                              VisemeAvatar(
+                                                shape: shape,
+                                                size: 28,
+                                                showBorder: false,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Flexible(
+                                                child: Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 9,
+                                                        vertical: 4,
+                                                      ),
+                                                  decoration: BoxDecoration(
+                                                    color:
+                                                        DesignTokens.insetSurface(
+                                                          context,
+                                                        ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          DesignTokens
+                                                              .borderRadiusPill,
+                                                        ),
+                                                  ),
+                                                  child: Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      Container(
+                                                        width: 7,
+                                                        height: 7,
+                                                        decoration:
+                                                            BoxDecoration(
+                                                              color: shape
+                                                                  .timelineColor,
+                                                              shape: BoxShape
+                                                                  .circle,
+                                                            ),
+                                                      ),
+                                                      const SizedBox(width: 6),
+                                                      Flexible(
+                                                        child: Text(
+                                                          shape.label,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style: textTheme
+                                                              .labelMedium
+                                                              ?.copyWith(
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                                color:
+                                                                    primaryInk,
+                                                              ),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        SizedBox(
+                                          width: 54,
+                                          child: Text(
+                                            '${row.holdFrames} fr',
+                                            textAlign: TextAlign.end,
+                                            style: DesignTokens.monoStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w500,
+                                              color: mutedInk,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
 
-              const SizedBox(height: DesignTokens.spacingMedium),
+              const SizedBox(height: 14),
 
-              // Export / Share / Print action buttons (all >= 48x48 dp).
-              Wrap(
-                spacing: DesignTokens.spacingSmall,
-                runSpacing: DesignTokens.spacingSmall,
+              // Export Actions: Primary Orange PDF, Print Action, Tonal CSV, Hairline Outlined JSON.
+              Row(
                 children: [
-                  FilledButton.tonalIcon(
-                    onPressed: _isBusy
-                        ? null
-                        : () => _runExport(
-                            () => _exportService.exportCsv(_previewSession),
-                          ),
-                    icon: const Icon(Icons.table_chart_outlined),
-                    label: const Text('Share CSV'),
+                  Expanded(
+                    child: RetroBigPillButton(
+                      label: 'Share PDF Dope Sheet',
+                      icon: Icons.picture_as_pdf_rounded,
+                      variant: RetroStyleVariant.orange,
+                      onPressed: _isBusy
+                          ? null
+                          : () => _runExport(
+                              () => _exportService.exportPdf(_previewSession),
+                            ),
+                    ),
                   ),
-                  FilledButton.tonalIcon(
-                    onPressed: _isBusy
-                        ? null
-                        : () => _runExport(
-                            () => _exportService.exportJson(_previewSession),
-                          ),
-                    icon: const Icon(Icons.data_object),
-                    label: const Text('Share JSON'),
-                  ),
-                  FilledButton.icon(
-                    onPressed: _isBusy
-                        ? null
-                        : () => _runExport(
-                            () => _exportService.exportPdf(_previewSession),
-                          ),
-                    icon: const Icon(Icons.picture_as_pdf_outlined),
-                    label: const Text('Share PDF'),
-                  ),
-                  OutlinedButton.icon(
+                  const SizedBox(width: DesignTokens.spacingSmall),
+                  RetroCircleIconButton(
+                    icon: Icons.print_rounded,
+                    tooltip: 'Print / Save PDF',
+                    variant: RetroStyleVariant.peach,
+                    size: DesignTokens.primaryButtonHeight,
                     onPressed: _isBusy
                         ? null
                         : () => _runExport(
                             () =>
                                 _exportService.printOrSavePdf(_previewSession),
                           ),
-                    icon: const Icon(Icons.print_outlined),
-                    label: const Text('Print / Save PDF'),
                   ),
                 ],
+              ),
+              const SizedBox(height: 10),
+              RetroBigPillButton(
+                label: 'Export CSV Table',
+                icon: Icons.table_chart_outlined,
+                variant: RetroStyleVariant.peach,
+                onPressed: _isBusy
+                    ? null
+                    : () => _runExport(
+                        () => _exportService.exportCsv(_previewSession),
+                      ),
+              ),
+              const SizedBox(height: 10),
+              RetroBigPillButton(
+                label: 'Export JSON Track',
+                icon: Icons.data_object_rounded,
+                variant: RetroStyleVariant.outlined,
+                onPressed: _isBusy
+                    ? null
+                    : () => _runExport(
+                        () => _exportService.exportJson(_previewSession),
+                      ),
               ),
             ],
           ),

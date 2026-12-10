@@ -13,17 +13,20 @@ import '../services/session_storage_service.dart';
 import '../theme/design_tokens.dart';
 import '../theme/motion_tokens.dart';
 import '../widgets/approach_limits_card.dart';
+import '../widgets/retro_studio_widgets.dart';
 import 'export_screen.dart';
 import 'glossary_screen.dart';
 import 'learn_screen.dart';
 import 'lip_sync_player_screen.dart';
 import 'mouth_chart_screen.dart';
 
-/// Main application shell hosting three bottom-navigation destinations:
-/// 1. **Projects:** Consent + WAV recorder (with timer & live meter), WAV import,
-///    24/30 FPS Approach A analysis, method limits card, and saved sessions list.
-/// 2. **Learn:** Entry hub for Learn Mode lessons, Interactive Mouth Chart, and Glossary.
-/// 3. **Settings:** Theme mode, default 24/30 FPS, reduced motion, and privacy/method info.
+/// Main application shell hosting three Modern Studio tabs with a floating pill dock:
+/// 1. **Projects:** Consent + WAV recorder (with tabular-mono timer & segmented
+///    LED audio level meter), WAV import, 24/30 fps Approach A analysis, method
+///    limits accordion, search filter, and saved sessions list.
+/// 2. **Learn:** Entry hub for Learn Mode lessons, 9-Shape Mouth Chart, and Glossary.
+/// 3. **Settings:** Segmented theme & default FPS controls, reduced motion switch,
+///    and Approach A / Local-Only Privacy disclosures.
 class HomeScreen extends StatefulWidget {
   final AppSettings settings;
   final ValueChanged<AppSettings>? onSettingsChanged;
@@ -42,8 +45,10 @@ class _HomeScreenState extends State<HomeScreen> {
   final SessionStorageService _storageService = SessionStorageService();
   final AudioImportService _importService = AudioImportService();
   final AudioRecorderService _recorderService = AudioRecorderService();
+  final TextEditingController _searchController = TextEditingController();
 
   List<LipSyncSession> _sessions = [];
+  String _searchQuery = '';
   bool _isLoadingSessions = true;
   bool _isRecording = false;
   bool _speakerConsent = false;
@@ -51,7 +56,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int _selectedFps = 24;
   int _currentIndex = 0;
 
-  // Live recording feedback state (elapsed timer + normalized loudness bar).
+  // Live recording feedback state (elapsed timer + normalized loudness level).
   Duration _recordingElapsed = Duration.zero;
   double _liveNormalizedLevel = 0.0;
   Timer? _recordingTimer;
@@ -88,6 +93,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _recordingTimer?.cancel();
     _liveAmpSub?.cancel();
+    _searchController.dispose();
     _recorderService.dispose();
     super.dispose();
   }
@@ -162,8 +168,6 @@ class _HomeScreenState extends State<HomeScreen> {
         throw StateError('Recorded WAV file could not be saved.');
       }
 
-      // Prefer exact PCM extraction from the saved WAV file so recorded and
-      // imported clips share identical timing; fall back to live samples if needed.
       List<double> amps = [];
       int durationMs = clip.elapsed.inMilliseconds;
       try {
@@ -175,10 +179,22 @@ class _HomeScreenState extends State<HomeScreen> {
           durationMs = wavData.durationMs;
         }
       } catch (_) {
-        amps = clip.liveAmplitudesDb;
+        amps = AmplitudeAnalyzerService.calibrateQuietAmplitudes(
+          clip.liveAmplitudesDb,
+        );
       }
-      if (amps.isEmpty) {
-        amps = clip.liveAmplitudesDb;
+
+      final bool wavHasSpeechAboveRest = amps.any(
+        (db) => VisemeCatalog.normalizeDb(db) >= VisemeCatalog.restThreshold,
+      );
+      final calibratedLive = AmplitudeAnalyzerService.calibrateQuietAmplitudes(
+        clip.liveAmplitudesDb,
+      );
+      final bool liveHasSpeechAboveRest = calibratedLive.any(
+        (db) => VisemeCatalog.normalizeDb(db) >= VisemeCatalog.restThreshold,
+      );
+      if (amps.isEmpty || (!wavHasSpeechAboveRest && liveHasSpeechAboveRest)) {
+        amps = calibratedLive;
       }
 
       final keys = AmplitudeAnalyzerService.analyzeAmplitudes(
@@ -229,7 +245,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     try {
       final imported = await _importService.importAudio();
-      if (imported == null) return; // User canceled picker.
+      if (imported == null) return;
 
       setState(() {
         _isAnalyzing = true;
@@ -289,10 +305,7 @@ class _HomeScreenState extends State<HomeScreen> {
         content: TextField(
           controller: controller,
           autofocus: true,
-          decoration: const InputDecoration(
-            labelText: 'Session name',
-            border: OutlineInputBorder(),
-          ),
+          decoration: const InputDecoration(labelText: 'Session name'),
           onSubmitted: (val) => Navigator.pop(ctx, val.trim()),
         ),
         actions: [
@@ -357,44 +370,257 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final titles = ['Lip Sync Assistant', 'Learn Lip Sync', 'Settings & About'];
+    final isDark = DesignTokens.isDark(context);
 
     return Scaffold(
-      appBar: AppBar(title: Text(titles[_currentIndex])),
-      body: AnimatedSwitcher(
-        duration: MotionTokens.effectiveShort(widget.settings.reduceMotion),
-        switchInCurve: MotionTokens.curveStandard,
-        child: KeyedSubtree(
-          key: ValueKey<int>(_currentIndex),
-          child: _buildBody(),
+      extendBody: true,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _buildStudioTopHeader(),
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: MotionTokens.effectiveShort(
+                  widget.settings.reduceMotion,
+                ),
+                switchInCurve: MotionTokens.curveStandard,
+                child: KeyedSubtree(
+                  key: ValueKey<int>(_currentIndex),
+                  child: _buildBody(),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (i) {
-          if (_isRecording) {
-            _showSnack('Stop the active recording before switching tabs.');
-            return;
-          }
-          setState(() => _currentIndex = i);
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.folder_outlined),
-            selectedIcon: Icon(Icons.folder),
-            label: 'Projects',
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: isDark
+              ? null
+              : LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    DesignTokens.creamCanvas.withAlpha(0),
+                    DesignTokens.creamCanvas.withAlpha(225),
+                    DesignTokens.creamCanvas,
+                  ],
+                  stops: const [0.0, 0.36, 1.0],
+                ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              DesignTokens.screenHorizontalPadding,
+              14,
+              DesignTokens.screenHorizontalPadding,
+              12,
+            ),
+            child: _buildFloatingBottomDock(),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.school_outlined),
-            selectedIcon: Icon(Icons.school),
-            label: 'Learn',
+        ),
+      ),
+    );
+  }
+
+  /// Clean two-line studio header on the left (`Lip Sync` + subtle subtitle)
+  /// paired with a sleek tabular-mono `00:00:00` timer badge on the right.
+  Widget _buildStudioTopHeader() {
+    final textTheme = Theme.of(context).textTheme;
+    final primaryInk = DesignTokens.textPrimary(context);
+    final mutedInk = DesignTokens.textSecondary(context);
+    final hairline = DesignTokens.hairlineColor(context);
+
+    const topTitles = ['Lip Sync', 'Learn Hub', 'Settings'];
+    const subTitles = [
+      'Studio Projects',
+      'Animator Guides',
+      'Theme & Local Privacy',
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        DesignTokens.screenHorizontalPadding,
+        12,
+        DesignTokens.screenHorizontalPadding,
+        10,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  topTitles[_currentIndex],
+                  style: textTheme.headlineLarge?.copyWith(
+                    fontSize: 25,
+                    height: 1.15,
+                    color: primaryInk,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subTitles[_currentIndex],
+                  style: textTheme.bodyMedium?.copyWith(
+                    fontSize: 13.5,
+                    color: mutedInk,
+                  ),
+                ),
+              ],
+            ),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings),
-            label: 'Settings',
-          ),
+          if (_currentIndex == 0)
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: _isRecording
+                    ? DesignTokens.softOrangeTint(context)
+                    : DesignTokens.insetSurface(context),
+                borderRadius: BorderRadius.circular(
+                  DesignTokens.borderRadiusPill,
+                ),
+                border: Border.all(
+                  color: _isRecording
+                      ? DesignTokens.orangeVibrant.withAlpha(90)
+                      : hairline,
+                  width: 1.0,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: _isRecording
+                          ? DesignTokens.orangeVibrant
+                          : (DesignTokens.isDark(context)
+                                ? mutedInk.withAlpha(110)
+                                : DesignTokens.lightPlaceholder),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    _formatMonoTimer(_recordingElapsed),
+                    style: DesignTokens.monoStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: _isRecording
+                          ? DesignTokens.iconBadgeForeground(context)
+                          : primaryInk,
+                    ),
+                  ),
+                ],
+              ),
+            ),
         ],
+      ),
+    );
+  }
+
+  /// Sleek floating bottom pill dock (`62px` height, `999px` radius) with an
+  /// elevated card surface, hairline border, soft shadow, and vibrant orange
+  /// active tab with crisp white icon and label.
+  Widget _buildFloatingBottomDock() {
+    final cardBg = DesignTokens.cardSurface(context);
+    final hairline = DesignTokens.hairlineColor(context);
+    final inactiveTabInk = DesignTokens.textPlaceholder(context);
+
+    const items = [
+      (Icons.graphic_eq_rounded, 'Projects'),
+      (Icons.auto_stories_rounded, 'Learn'),
+      (Icons.tune_rounded, 'Settings'),
+    ];
+
+    return Container(
+      height: DesignTokens.floatingDockHeight,
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(DesignTokens.borderRadiusPill),
+        border: Border.all(color: hairline, width: 1.0),
+        boxShadow: DesignTokens.floatingDockShadows(context),
+      ),
+      child: Row(
+        children: List.generate(items.length, (index) {
+          final isSelected = _currentIndex == index;
+          final (icon, label) = items[index];
+
+          return Expanded(
+            child: Semantics(
+              button: true,
+              selected: isSelected,
+              label: label,
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(
+                    DesignTokens.borderRadiusPill,
+                  ),
+                  onTap: () {
+                    if (_isRecording) {
+                      _showSnack(
+                        'Stop the active recording before switching tabs.',
+                      );
+                      return;
+                    }
+                    setState(() => _currentIndex = index);
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
+                    constraints: const BoxConstraints(
+                      minHeight: DesignTokens.minTouchTarget,
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? DesignTokens.orangeVibrant
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(
+                        DesignTokens.borderRadiusPill,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          icon,
+                          size: 19,
+                          color: isSelected ? Colors.white : inactiveTabInk,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: DesignTokens.sansFontFamily,
+                              fontSize: 13.5,
+                              fontWeight: isSelected
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: isSelected ? Colors.white : inactiveTabInk,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }),
       ),
     );
   }
@@ -409,34 +635,61 @@ class _HomeScreenState extends State<HomeScreen> {
     return _buildProjectsTab();
   }
 
-  /// Projects tab: consent + FPS selector + record/import controls + saved sessions.
+  /// Projects tab: consent + segmented FPS control + LED level meter + primary/tonal CTAs + sessions.
   Widget _buildProjectsTab() {
+    final isDark = DesignTokens.isDark(context);
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final primaryInk = DesignTokens.textPrimary(context);
+    final mutedInk = DesignTokens.textSecondary(context);
+    final bottomClearance =
+        DesignTokens.floatingDockScrollClearance +
+        MediaQuery.paddingOf(context).bottom;
+
+    final filteredSessions = _sessions.where((s) {
+      if (_searchQuery.isEmpty) return true;
+      return s.name.toLowerCase().contains(_searchQuery.toLowerCase());
+    }).toList();
 
     return ListView(
-      padding: const EdgeInsets.all(DesignTokens.spacingMedium),
+      padding: EdgeInsets.fromLTRB(
+        DesignTokens.screenHorizontalPadding,
+        6,
+        DesignTokens.screenHorizontalPadding,
+        bottomClearance,
+      ),
       children: [
         // Analysis progress banner while Approach A computes viseme keys.
         if (_isAnalyzing) ...[
-          Card(
-            color: scheme.primaryContainer,
-            child: Padding(
-              padding: const EdgeInsets.all(DesignTokens.spacingMedium),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Analyzing audio (${VisemeCatalog.approachLabel} @ $_selectedFps fps)...',
-                    style: textTheme.titleSmall?.copyWith(
-                      color: scheme.onPrimaryContainer,
-                      fontWeight: FontWeight.bold,
+          StudioSurfaceCard(
+            padding: const EdgeInsets.all(DesignTokens.spacingMedium),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2.2),
                     ),
-                  ),
-                  const SizedBox(height: DesignTokens.spacingSmall),
-                  const LinearProgressIndicator(),
-                ],
-              ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Analyzing audio (${VisemeCatalog.approachLabel} @ $_selectedFps fps)…',
+                        style: textTheme.titleSmall?.copyWith(
+                          color: primaryInk,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: const LinearProgressIndicator(minHeight: 4),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: DesignTokens.spacingMedium),
@@ -444,228 +697,305 @@ class _HomeScreenState extends State<HomeScreen> {
 
         // Microphone permission error & recovery card.
         if (_permissionError != null) ...[
-          Card(
-            color: scheme.errorContainer,
-            child: Padding(
-              padding: const EdgeInsets.all(DesignTokens.spacingMedium),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.mic_off, color: scheme.onErrorContainer),
-                      const SizedBox(width: DesignTokens.spacingSmall),
-                      Expanded(
-                        child: Text(
-                          _permissionError!,
-                          style: textTheme.bodyMedium?.copyWith(
-                            color: scheme.onErrorContainer,
-                          ),
+          StudioSurfaceCard(
+            backgroundColor: scheme.errorContainer,
+            padding: const EdgeInsets.all(DesignTokens.spacingMedium),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.mic_off_rounded, color: scheme.onErrorContainer),
+                    const SizedBox(width: DesignTokens.spacingSmall),
+                    Expanded(
+                      child: Text(
+                        _permissionError!,
+                        style: textTheme.bodyMedium?.copyWith(
+                          color: scheme.onErrorContainer,
+                          fontWeight: FontWeight.w500,
                         ),
-                      ),
-                    ],
-                  ),
-                  if (_showOpenSettingsButton) ...[
-                    const SizedBox(height: DesignTokens.spacingSmall),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: OutlinedButton.icon(
-                        onPressed: _recorderService.openSystemAppSettings,
-                        icon: const Icon(Icons.open_in_new),
-                        label: const Text('App Settings'),
                       ),
                     ),
                   ],
+                ),
+                if (_showOpenSettingsButton) ...[
+                  const SizedBox(height: DesignTokens.spacingSmall),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: OutlinedButton.icon(
+                      onPressed: _recorderService.openSystemAppSettings,
+                      icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                      label: const Text('App Settings'),
+                    ),
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
           const SizedBox(height: DesignTokens.spacingMedium),
         ],
 
-        // Capture & Import Studio Card.
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(DesignTokens.spacingMedium),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'New Lip-Sync Session',
-                  style: textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: DesignTokens.spacingSmall),
-
-                // Frame rate selector (24 or 30 fps) for the new analysis run.
-                Row(
-                  children: [
-                    Text('Frame Rate:', style: textTheme.labelLarge),
-                    const SizedBox(width: DesignTokens.spacingMedium),
-                    Expanded(
-                      child: SegmentedButton<int>(
-                        segments: VisemeCatalog.supportedFps
-                            .map(
-                              (fps) => ButtonSegment<int>(
-                                value: fps,
-                                label: Text('$fps FPS'),
-                                icon: const Icon(Icons.movie_creation_outlined),
-                              ),
-                            )
-                            .toList(),
-                        selected: {_selectedFps},
-                        onSelectionChanged: (_isRecording || _isAnalyzing)
-                            ? null
-                            : (selection) {
-                                setState(() => _selectedFps = selection.first);
-                              },
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: DesignTokens.spacingSmall),
-
-                // Required explicit speaker-consent confirmation before recording.
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text('Speaker gave consent to be recorded'),
-                  subtitle: const Text(
-                    'Required before microphone recording starts (saved locally only).',
-                  ),
-                  value: _speakerConsent,
-                  onChanged: _isRecording
-                      ? null
-                      : (val) => setState(() => _speakerConsent = val ?? false),
-                ),
-
-                // Live recording elapsed timer and loudness meter.
-                if (_isRecording) ...[
-                  Container(
-                    padding: const EdgeInsets.all(DesignTokens.spacingMedium),
-                    margin: const EdgeInsets.only(
-                      bottom: DesignTokens.spacingMedium,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.errorContainer.withAlpha(140),
-                      borderRadius: BorderRadius.circular(
-                        DesignTokens.borderRadius,
-                      ),
-                    ),
+        // New Session Capture & Import Studio Card.
+        StudioSurfaceCard(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Card Header + Compact 24/30 fps Segmented Control.
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(
-                                  Icons.fiber_manual_record,
-                                  color: scheme.error,
-                                  size: 18,
-                                ),
-                                const SizedBox(
-                                  width: DesignTokens.spacingSmall,
-                                ),
-                                Text(
-                                  'Recording WAV...',
-                                  style: textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            Text(
-                              _formatDuration(_recordingElapsed),
-                              style: textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.bold,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ],
+                        Text(
+                          'STUDIO CAPTURE',
+                          style: DesignTokens.sectionKickerStyle(context),
                         ),
-                        const SizedBox(height: DesignTokens.spacingSmall),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(
-                            DesignTokens.borderRadiusSmall,
-                          ),
-                          child: LinearProgressIndicator(
-                            value: _liveNormalizedLevel,
-                            minHeight: 10,
+                        const SizedBox(height: 2),
+                        Text(
+                          'New Session',
+                          style: textTheme.titleLarge?.copyWith(
+                            fontSize: 17,
+                            color: primaryInk,
                           ),
                         ),
                       ],
                     ),
                   ),
+                  RetroFpsPillSelector(
+                    selectedFps: _selectedFps,
+                    onChanged: (_isRecording || _isAnalyzing)
+                        ? null
+                        : (fps) => setState(() => _selectedFps = fps),
+                  ),
                 ],
+              ),
 
-                // Primary Record WAV and Import WAV buttons (both >= 48dp tall).
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        style: _isRecording
-                            ? FilledButton.styleFrom(
-                                backgroundColor: scheme.error,
-                                foregroundColor: scheme.onError,
-                              )
-                            : null,
-                        icon: Icon(_isRecording ? Icons.stop : Icons.mic),
-                        label: Text(
-                          _isRecording ? 'Stop & Analyze' : 'Record WAV',
-                        ),
-                        onPressed: _isAnalyzing
-                            ? null
-                            : (_isRecording ? _stopRecording : _startRecording),
+              const SizedBox(height: 16),
+
+              // Clean, borderless tinted inset Consent Row (12px radius, no nested border).
+              Material(
+                color: DesignTokens.insetSurface(context),
+                borderRadius: BorderRadius.circular(
+                  DesignTokens.borderRadiusSmall,
+                ),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(
+                    DesignTokens.borderRadiusSmall,
+                  ),
+                  onTap: _isRecording
+                      ? null
+                      : () =>
+                            setState(() => _speakerConsent = !_speakerConsent),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: DesignTokens.minTouchTarget,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? (_speakerConsent
+                                        ? DesignTokens.orangeVibrant.withAlpha(
+                                            32,
+                                          )
+                                        : DesignTokens.cardSurface(context))
+                                  : DesignTokens.softOrangeTint(context),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(
+                              Icons.record_voice_over_rounded,
+                              color: isDark
+                                  ? (_speakerConsent
+                                        ? DesignTokens.orangeVibrant
+                                        : mutedInk)
+                                  : DesignTokens.iconBadgeForeground(context),
+                              size: 19,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Speaker gave consent to be recorded',
+                                  style: textTheme.titleSmall?.copyWith(
+                                    fontSize: 13.5,
+                                    color: primaryInk,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  'Required before mic starts (saved locally only)',
+                                  style: textTheme.bodySmall?.copyWith(
+                                    fontSize: 12,
+                                    color: mutedInk,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Checkbox(
+                            value: _speakerConsent,
+                            onChanged: _isRecording
+                                ? null
+                                : (val) => setState(
+                                    () => _speakerConsent = val ?? false,
+                                  ),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: DesignTokens.spacingSmall),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        icon: const Icon(Icons.audio_file_outlined),
-                        label: const Text('Import WAV'),
-                        onPressed: (_isRecording || _isAnalyzing)
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 16),
+
+              // Non-Interactive Audio Level Meter Header + Segmented LED Bars.
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Mic Level',
+                    style: textTheme.labelMedium?.copyWith(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: primaryInk,
+                    ),
+                  ),
+                  Text(
+                    _isRecording
+                        ? '${(_liveNormalizedLevel * 100).round()}% • 48 kHz WAV'
+                        : '48 kHz PCM WAV',
+                    style: DesignTokens.monoStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      color: _isRecording
+                          ? DesignTokens.orangeVibrant
+                          : mutedInk,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              StudioAudioLevelMeter(
+                normalizedLevel: _liveNormalizedLevel,
+                isRecording: _isRecording,
+              ),
+
+              const SizedBox(height: 18),
+
+              // Primary Orange CTA + Refined Secondary Tonal CTA.
+              RetroBigPillButton(
+                label: _isRecording ? 'Stop & Analyze' : 'Record WAV',
+                icon: _isRecording ? Icons.stop_rounded : Icons.mic_rounded,
+                variant: RetroStyleVariant.orange,
+                onPressed: _isAnalyzing
+                    ? null
+                    : (_isRecording ? _stopRecording : _startRecording),
+              ),
+              const SizedBox(height: 10),
+              RetroBigPillButton(
+                label: 'Import WAV Clip',
+                icon: Icons.audio_file_outlined,
+                variant: RetroStyleVariant.peach,
+                onPressed: (_isRecording || _isAnalyzing) ? null : _importAudio,
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 14),
+
+        // Clean Approach A Accordion Card.
+        const ApproachLimitsCard(showPrivacyNote: false),
+
+        const SizedBox(height: 24),
+
+        // Saved Sessions Section Header.
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'STUDIO PROJECTS',
+                  style: DesignTokens.sectionKickerStyle(context),
+                ),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    Text(
+                      'Saved Sessions',
+                      style: textTheme.titleLarge?.copyWith(
+                        fontSize: 17,
+                        color: primaryInk,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: DesignTokens.insetSurface(context),
+                        borderRadius: BorderRadius.circular(
+                          DesignTokens.borderRadiusPill,
+                        ),
+                        border: isDark
                             ? null
-                            : _importAudio,
+                            : Border.all(
+                                color: DesignTokens.lightHairline,
+                                width: 1.0,
+                              ),
+                      ),
+                      child: Text(
+                        '${_sessions.length}',
+                        style: DesignTokens.monoStyle(
+                          fontSize: 12,
+                          color: mutedInk,
+                        ),
                       ),
                     ),
                   ],
                 ),
               ],
             ),
-          ),
-        ),
-
-        const SizedBox(height: DesignTokens.spacingMedium),
-
-        // In-flow Approach A disclosure card.
-        const ApproachLimitsCard(showPrivacyNote: false),
-
-        const SizedBox(height: DesignTokens.spacingLarge),
-
-        // Saved Sessions Header & List.
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              'Saved Sessions (${_sessions.length})',
-              style: textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-            ),
             if (_sessions.isNotEmpty)
               Text(
                 'Tap to open player',
-                style: textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
+                style: textTheme.bodySmall?.copyWith(color: mutedInk),
               ),
           ],
         ),
-        const SizedBox(height: DesignTokens.spacingSmall),
+        const SizedBox(height: 12),
+
+        // Soft-filled Pill Search Bar (no `|` divider, orange focus ring).
+        RetroSearchPillBar(
+          controller: _searchController,
+          hintText: 'Search saved sessions…',
+          onChanged: (val) => setState(() => _searchQuery = val.trim()),
+          onClear: () {
+            _searchController.clear();
+            setState(() => _searchQuery = '');
+          },
+        ),
+        const SizedBox(height: 12),
 
         if (_isLoadingSessions)
           const Padding(
@@ -673,153 +1003,263 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Center(child: CircularProgressIndicator()),
           )
         else if (_sessions.isEmpty)
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(DesignTokens.spacingLarge),
-              child: Column(
-                children: [
-                  Icon(
-                    Icons.graphic_eq,
-                    size: 44,
-                    color: scheme.onSurfaceVariant,
+          StudioSurfaceCard(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+            child: Column(
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: DesignTokens.softOrangeTint(context),
+                    borderRadius: BorderRadius.circular(14),
                   ),
-                  const SizedBox(height: DesignTokens.spacingSmall),
-                  Text(
-                    'No saved sessions yet',
-                    style: textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
+                  child: Icon(
+                    Icons.graphic_eq_rounded,
+                    size: 24,
+                    color: DesignTokens.iconBadgeForeground(context),
                   ),
-                  const SizedBox(height: DesignTokens.spacingXs),
-                  Text(
-                    'Check speaker consent and record a WAV dialogue line, or import an existing .wav clip to generate your first Preston Blair exposure sheet.',
-                    textAlign: TextAlign.center,
-                    style: textTheme.bodySmall,
-                  ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'No saved sessions yet',
+                  style: textTheme.titleMedium?.copyWith(color: primaryInk),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Confirm speaker consent and record a WAV dialogue line, or import an existing .wav clip to generate your first Preston Blair exposure sheet.',
+                  textAlign: TextAlign.center,
+                  style: textTheme.bodySmall?.copyWith(color: mutedInk),
+                ),
+              ],
+            ),
+          )
+        else if (filteredSessions.isEmpty)
+          StudioSurfaceCard(
+            padding: const EdgeInsets.all(DesignTokens.spacingLarge),
+            child: Text(
+              'No saved sessions match "$_searchQuery".',
+              textAlign: TextAlign.center,
+              style: textTheme.bodyMedium?.copyWith(color: mutedInk),
             ),
           )
         else
-          ..._sessions.map(_buildSessionTile),
+          ...filteredSessions.map(_buildSessionTile),
       ],
     );
   }
 
-  /// Renders one saved session card with Open, Rename, Export, and Delete actions.
+  /// Renders one saved session card with Open, Export, Rename, and Delete actions.
   Widget _buildSessionTile(LipSyncSession session) {
+    final textTheme = Theme.of(context).textTheme;
+    final primaryInk = DesignTokens.textPrimary(context);
+    final mutedInk = DesignTokens.textSecondary(context);
     final durationLabel = session.durationMs > 0
         ? _formatDuration(Duration(milliseconds: session.durationMs))
         : '${session.mouthTrack.length} keys';
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: DesignTokens.spacingSmall),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: DesignTokens.spacingMedium,
-          vertical: DesignTokens.spacingXs,
-        ),
-        leading: CircleAvatar(
-          child: Text(
-            '${session.fps}',
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+    return StudioSurfaceCard(
+      margin: const EdgeInsets.only(bottom: 10),
+      onTap: () async {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => LipSyncPlayerScreen(session: session),
           ),
-        ),
-        title: Text(
-          session.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontWeight: FontWeight.w600),
-        ),
-        subtitle: Text(
-          '${session.fps} FPS • $durationLabel • ${session.mouthTrack.length} keys\n${_formatShortTimestamp(session.date)}',
-        ),
-        isThreeLine: true,
-        onTap: () async {
-          await Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => LipSyncPlayerScreen(session: session),
+        );
+        await _loadSessions();
+      },
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
+        children: [
+          // Soft-tinted squircle FPS badge with tabular monospace readout.
+          Container(
+            width: 46,
+            height: 46,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: session.fps == 30
+                  ? DesignTokens.softOrangeTint(context)
+                  : DesignTokens.insetSurface(context),
+              borderRadius: BorderRadius.circular(12),
             ),
-          );
-          await _loadSessions();
-        },
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              tooltip: 'Export Dope Sheet',
-              icon: const Icon(Icons.ios_share),
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => ExportScreen(session: session),
-                ),
-              ),
-            ),
-            PopupMenuButton<String>(
-              tooltip: 'Session options',
-              onSelected: (action) {
-                if (action == 'rename') {
-                  _renameSession(session);
-                } else if (action == 'delete') {
-                  _confirmDeleteSession(session);
-                }
-              },
-              itemBuilder: (_) => const [
-                PopupMenuItem(
-                  value: 'rename',
-                  child: ListTile(
-                    leading: Icon(Icons.edit_outlined),
-                    title: Text('Rename'),
-                    contentPadding: EdgeInsets.zero,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  '${session.fps}',
+                  style: DesignTokens.monoStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    height: 1.05,
+                    color: session.fps == 30
+                        ? DesignTokens.orangeVibrant
+                        : primaryInk,
                   ),
                 ),
-                PopupMenuItem(
-                  value: 'delete',
-                  child: ListTile(
-                    leading: Icon(Icons.delete_outline),
-                    title: Text('Delete'),
-                    contentPadding: EdgeInsets.zero,
+                Text(
+                  'fps',
+                  style: DesignTokens.monoStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w500,
+                    height: 1.1,
+                    color: mutedInk,
                   ),
                 ),
               ],
             ),
-          ],
-        ),
+          ),
+          const SizedBox(width: 12),
+
+          // Session Title & Tabular Specs.
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  session.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.titleMedium?.copyWith(
+                    fontSize: 15,
+                    color: primaryInk,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '${session.fps} fps • $durationLabel • ${session.mouthTrack.length} keys',
+                  style: DesignTokens.monoStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: mutedInk,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _formatShortTimestamp(session.date),
+                  style: textTheme.bodySmall?.copyWith(
+                    fontSize: 11.5,
+                    color: mutedInk.withAlpha(190),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Tonal Export & Options Buttons (>= 48x48 dp).
+          RetroCircleIconButton(
+            icon: Icons.ios_share_rounded,
+            tooltip: 'Export Dope Sheet',
+            variant: RetroStyleVariant.peach,
+            size: DesignTokens.minTouchTarget,
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => ExportScreen(session: session)),
+            ),
+          ),
+          const SizedBox(width: 4),
+          PopupMenuButton<String>(
+            tooltip: 'Session options',
+            icon: Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: DesignTokens.insetSurface(context),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.more_horiz_rounded,
+                size: 20,
+                color: primaryInk,
+              ),
+            ),
+            onSelected: (action) {
+              if (action == 'rename') {
+                _renameSession(session);
+              } else if (action == 'delete') {
+                _confirmDeleteSession(session);
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'rename',
+                child: ListTile(
+                  leading: Icon(Icons.edit_outlined),
+                  title: Text('Rename'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem(
+                value: 'delete',
+                child: ListTile(
+                  leading: Icon(Icons.delete_outline),
+                  title: Text('Delete'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
 
-  /// Learn tab: navigates to Learn Mode lessons, Interactive Mouth Chart, and Glossary.
+  /// Learn Hub tab: 3 clean elevated cards with soft pastel squircle icon containers.
   Widget _buildLearnHub() {
+    final isDark = DesignTokens.isDark(context);
+    final bottomClearance =
+        DesignTokens.floatingDockScrollClearance +
+        MediaQuery.paddingOf(context).bottom;
+
     return ListView(
-      padding: const EdgeInsets.all(DesignTokens.spacingMedium),
+      padding: EdgeInsets.fromLTRB(
+        DesignTokens.screenHorizontalPadding,
+        8,
+        DesignTokens.screenHorizontalPadding,
+        bottomClearance,
+      ),
       children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Text(
+            'ANIMATOR GUIDES',
+            style: DesignTokens.sectionKickerStyle(context),
+          ),
+        ),
         _buildLearnCard(
-          icon: Icons.menu_book_outlined,
+          icon: Icons.menu_book_rounded,
+          badgeBg: DesignTokens.softOrangeTint(context),
+          iconColor: DesignTokens.iconBadgeForeground(context),
           title: 'Learn Mode (5 Lessons)',
-          subtitle: 'Visemes vs. phonemes, 1–2 frame anticipation, >=2-frame holds, and M/B/P closures.',
+          subtitle: 'Visemes vs. phonemes, 1–2 frame anticipation, ≥2-frame holds, and M/B/P closures.',
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute(builder: (_) => const LearnScreen()),
           ),
         ),
-        const SizedBox(height: DesignTokens.spacingSmall),
+        const SizedBox(height: 12),
         _buildLearnCard(
           icon: Icons.grid_view_rounded,
-          title: 'Interactive Mouth Chart (9 Shapes)',
+          badgeBg: isDark
+              ? const Color(0xFFF59E0B).withAlpha(36)
+              : const Color(0xFFFEF3C7),
+          iconColor: isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706),
+          title: '9-Shape Mouth Chart',
           subtitle: 'Tap each Preston Blair drawing to inspect its mouth mechanics and example words.',
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute(builder: (_) => const MouthChartScreen()),
           ),
         ),
-        const SizedBox(height: DesignTokens.spacingSmall),
+        const SizedBox(height: 12),
         _buildLearnCard(
-          icon: Icons.abc,
+          icon: Icons.manage_search_rounded,
+          badgeBg: isDark
+              ? const Color(0xFF14B8A6).withAlpha(36)
+              : const Color(0xFFE6F4F1),
+          iconColor: isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0F766E),
           title: 'Lip-Sync Glossary',
-          subtitle: 'Clear definitions for viseme, phoneme, key, hold, anticipation, exposure sheet, and frame rate.',
+          subtitle: 'Searchable definitions for viseme, phoneme, key, hold, anticipation, exposure sheet, and frame rate.',
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute(builder: (_) => const GlossaryScreen()),
@@ -831,114 +1271,192 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildLearnCard({
     required IconData icon,
+    required Color badgeBg,
+    required Color iconColor,
     required String title,
     required String subtitle,
     required VoidCallback onTap,
   }) {
-    return Card(
-      child: ListTile(
-        minVerticalPadding: DesignTokens.spacingMedium,
-        leading: CircleAvatar(child: Icon(icon)),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(top: DesignTokens.spacingXs),
-          child: Text(subtitle),
-        ),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: onTap,
-      ),
-    );
-  }
-
-  /// Settings tab: theme mode, default FPS, reduced motion, and Approach A / privacy info.
-  Widget _buildSettingsTab() {
-    final settings = widget.settings;
     final textTheme = Theme.of(context).textTheme;
+    final primaryInk = DesignTokens.textPrimary(context);
+    final mutedInk = DesignTokens.textSecondary(context);
+    final chevronInk = DesignTokens.textPlaceholder(context);
 
-    return ListView(
-      padding: const EdgeInsets.all(DesignTokens.spacingMedium),
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(DesignTokens.spacingMedium),
+    return StudioSurfaceCard(
+      borderRadius: 16,
+      padding: const EdgeInsets.all(16),
+      onTap: onTap,
+      child: Row(
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: badgeBg,
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: Icon(icon, color: iconColor, size: 23),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Preferences',
+                  title,
                   style: textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
+                    fontSize: 15.5,
+                    color: primaryInk,
                   ),
                 ),
-                const SizedBox(height: DesignTokens.spacingMedium),
-                Text('Theme Appearance', style: textTheme.labelLarge),
-                const SizedBox(height: DesignTokens.spacingSmall),
-                SegmentedButton<ThemeMode>(
-                  segments: const [
-                    ButtonSegment(
-                      value: ThemeMode.system,
-                      icon: Icon(Icons.brightness_auto),
-                      label: Text('System'),
-                    ),
-                    ButtonSegment(
-                      value: ThemeMode.light,
-                      icon: Icon(Icons.light_mode_outlined),
-                      label: Text('Light'),
-                    ),
-                    ButtonSegment(
-                      value: ThemeMode.dark,
-                      icon: Icon(Icons.dark_mode_outlined),
-                      label: Text('Dark'),
-                    ),
-                  ],
-                  selected: {settings.themeMode},
-                  onSelectionChanged: (sel) {
-                    widget.onSettingsChanged?.call(
-                      settings.copyWith(themeMode: sel.first),
-                    );
-                  },
-                ),
-                const SizedBox(height: DesignTokens.spacingMedium),
+                const SizedBox(height: 4),
                 Text(
-                  'Default Analysis Frame Rate',
-                  style: textTheme.labelLarge,
-                ),
-                const SizedBox(height: DesignTokens.spacingSmall),
-                SegmentedButton<int>(
-                  segments: VisemeCatalog.supportedFps
-                      .map(
-                        (fps) => ButtonSegment<int>(
-                          value: fps,
-                          label: Text('$fps FPS'),
-                        ),
-                      )
-                      .toList(),
-                  selected: {settings.defaultFps},
-                  onSelectionChanged: (sel) {
-                    widget.onSettingsChanged?.call(
-                      settings.copyWith(defaultFps: sel.first),
-                    );
-                  },
-                ),
-                const SizedBox(height: DesignTokens.spacingSmall),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Reduced Motion'),
-                  subtitle: const Text(
-                    'Disables decorative tab/screen animations. Mouth shapes always switch instantaneously on the frame.',
+                  subtitle,
+                  style: textTheme.bodySmall?.copyWith(
+                    fontSize: 13,
+                    color: mutedInk,
                   ),
-                  value: settings.reduceMotion,
-                  onChanged: (val) {
-                    widget.onSettingsChanged?.call(
-                      settings.copyWith(reduceMotion: val),
-                    );
-                  },
                 ),
               ],
             ),
           ),
+          const SizedBox(width: 8),
+          Icon(Icons.chevron_right_rounded, color: chevronInk, size: 22),
+        ],
+      ),
+    );
+  }
+
+  /// Settings tab: segmented Theme & Default FPS controls, modern Reduced Motion
+  /// pill switch, and Approach A / Local-Only Privacy card.
+  Widget _buildSettingsTab() {
+    final settings = widget.settings;
+    final textTheme = Theme.of(context).textTheme;
+    final primaryInk = DesignTokens.textPrimary(context);
+    final mutedInk = DesignTokens.textSecondary(context);
+    final hairline = DesignTokens.hairlineColor(context);
+    final bottomClearance =
+        DesignTokens.floatingDockScrollClearance +
+        MediaQuery.paddingOf(context).bottom;
+
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        DesignTokens.screenHorizontalPadding,
+        8,
+        DesignTokens.screenHorizontalPadding,
+        bottomClearance,
+      ),
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Text(
+            'STUDIO PREFERENCES',
+            style: DesignTokens.sectionKickerStyle(context),
+          ),
         ),
-        const SizedBox(height: DesignTokens.spacingMedium),
+        StudioSurfaceCard(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Theme Appearance',
+                style: textTheme.titleSmall?.copyWith(color: primaryInk),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Choose between warm Cream Light, low-glare Espresso Dark, or device default.',
+                style: textTheme.bodySmall?.copyWith(color: mutedInk),
+              ),
+              const SizedBox(height: 12),
+              StudioSegmentedControl<ThemeMode>(
+                expand: true,
+                selectedValue: settings.themeMode,
+                onChanged: (mode) {
+                  widget.onSettingsChanged?.call(
+                    settings.copyWith(themeMode: mode),
+                  );
+                },
+                options: const [
+                  StudioSegmentOption(
+                    value: ThemeMode.light,
+                    label: 'Cream Light',
+                  ),
+                  StudioSegmentOption(
+                    value: ThemeMode.dark,
+                    label: 'Espresso Dark',
+                  ),
+                  StudioSegmentOption(value: ThemeMode.system, label: 'System'),
+                ],
+              ),
+
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Divider(color: hairline, height: 1),
+              ),
+
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Default Analysis Frame Rate',
+                          style: textTheme.titleSmall?.copyWith(
+                            color: primaryInk,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Applied to new recordings and imports',
+                          style: textTheme.bodySmall?.copyWith(color: mutedInk),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  RetroFpsPillSelector(
+                    selectedFps: settings.defaultFps,
+                    onChanged: (fps) {
+                      widget.onSettingsChanged?.call(
+                        settings.copyWith(defaultFps: fps),
+                      );
+                    },
+                  ),
+                ],
+              ),
+
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Divider(color: hairline, height: 1),
+              ),
+
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  'Reduced Motion',
+                  style: textTheme.titleSmall?.copyWith(color: primaryInk),
+                ),
+                subtitle: Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Text(
+                    'Disables decorative tab and screen animations. Mouth shapes always switch instantaneously on the frame.',
+                    style: textTheme.bodySmall?.copyWith(color: mutedInk),
+                  ),
+                ),
+                value: settings.reduceMotion,
+                onChanged: (val) {
+                  widget.onSettingsChanged?.call(
+                    settings.copyWith(reduceMotion: val),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
         const ApproachLimitsCard(
           showPrivacyNote: true,
           initiallyExpanded: true,
@@ -951,6 +1469,14 @@ class _HomeScreenState extends State<HomeScreen> {
     final mins = d.inMinutes.remainder(60).toString().padLeft(2, '0');
     final secs = d.inSeconds.remainder(60).toString().padLeft(2, '0');
     return '$mins:$secs';
+  }
+
+  /// Tabular-mono `00:00:00` (`HH:MM:SS`) recording timer format.
+  String _formatMonoTimer(Duration d) {
+    final hrs = d.inHours.toString().padLeft(2, '0');
+    final mins = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final secs = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return '$hrs:$mins:$secs';
   }
 
   String _formatShortTimestamp(DateTime dt) {

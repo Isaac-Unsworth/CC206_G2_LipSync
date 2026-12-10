@@ -37,6 +37,10 @@ class VisemeCatalog {
 
   /// All 9 Preston Blair mouth shapes backed by the group's original drawings
   /// copied from `Mouth Original ARt/` into `assets/visemes/default/`.
+  ///
+  /// CUSTOMIZE: Each shape uses a distinct color from the 9-shade Warm Retro
+  /// Studio palette so the Curved Smile Timeline beads, Mouth Chart, and Dope
+  /// Sheet keep consistent 1-color-per-viseme identification.
   static const List<VisemeShape> shapes = [
     VisemeShape(
       id: 'rest',
@@ -44,7 +48,7 @@ class VisemeCatalog {
       description: 'Neutral, relaxed, or slightly parted mouth used during silence and soft transitional consonants.',
       exampleWords: 'Silence, breathing pauses',
       assetPath: 'assets/visemes/default/rest.png',
-      timelineColor: Color(0xFF78909C),
+      timelineColor: Color(0xFFD9A679), // Warm Sand
     ),
     VisemeShape(
       id: 'wide_ai',
@@ -52,7 +56,7 @@ class VisemeCatalog {
       description: 'Jaw dropped wide open for loud, open vowel peaks.',
       exampleWords: 'c(a)t, f(a)ther, b(i)te',
       assetPath: 'assets/visemes/default/wide_ai.png',
-      timelineColor: Color(0xFFE53935),
+      timelineColor: Color(0xFFF97316), // Studio Orange
     ),
     VisemeShape(
       id: 'e',
@@ -60,7 +64,7 @@ class VisemeCatalog {
       description: 'Corners of the mouth stretched wider horizontally with medium vertical opening.',
       exampleWords: 's(ee), b(e)d, h(ea)t',
       assetPath: 'assets/visemes/default/e.png',
-      timelineColor: Color(0xFFFB8C00),
+      timelineColor: Color(0xFFFDB377), // Soft Apricot Peach
     ),
     VisemeShape(
       id: 'o',
@@ -68,7 +72,7 @@ class VisemeCatalog {
       description: 'Rounded open oval mouth shape for mid-to-loud back vowels.',
       exampleWords: 'b(oa)t, (o)pen, g(o)',
       assetPath: 'assets/visemes/default/o.png',
-      timelineColor: Color(0xFF1E88E5),
+      timelineColor: Color(0xFFD94E28), // Rich Terracotta
     ),
     VisemeShape(
       id: 'u',
@@ -76,7 +80,7 @@ class VisemeCatalog {
       description: 'Small rounded opening with lips pushed forward.',
       exampleWords: 'b(oo)t, y(ou), t(oo)',
       assetPath: 'assets/visemes/default/u.png',
-      timelineColor: Color(0xFF8E24AA),
+      timelineColor: Color(0xFFA63D40), // Warm Mulberry
     ),
     VisemeShape(
       id: 'closed_mbp',
@@ -84,7 +88,7 @@ class VisemeCatalog {
       description: 'Both lips pressed completely together. Never skip this closure in speech!',
       exampleWords: '(m)an, (b)at, (p)op',
       assetPath: 'assets/visemes/default/closed_mbp.png',
-      timelineColor: Color(0xFF43A047),
+      timelineColor: Color(0xFF7A8B3B), // Olive Sage
     ),
     VisemeShape(
       id: 'fv',
@@ -92,7 +96,7 @@ class VisemeCatalog {
       description: 'Lower lip tucked gently beneath the upper front teeth.',
       exampleWords: '(f)ire, (v)oice, la(f)f',
       assetPath: 'assets/visemes/default/fv.png',
-      timelineColor: Color(0xFF00897B),
+      timelineColor: Color(0xFF3E7C78), // Clay Teal
     ),
     VisemeShape(
       id: 'l',
@@ -101,7 +105,7 @@ class VisemeCatalog {
           'Mouth open while the tongue tip lifts behind the upper front teeth.',
       exampleWords: '(l)ight, (l)ip, be(ll)',
       assetPath: 'assets/visemes/default/l.png',
-      timelineColor: Color(0xFFFDD835),
+      timelineColor: Color(0xFFF2A922), // Honey Amber
     ),
     VisemeShape(
       id: 'wq',
@@ -109,7 +113,7 @@ class VisemeCatalog {
       description: 'Tightly puckered, narrow circular opening—smaller than U.',
       exampleWords: '(w)et, (q)ueen, (wh)at',
       assetPath: 'assets/visemes/default/wq.png',
-      timelineColor: Color(0xFF3949AB),
+      timelineColor: Color(0xFF7B3E57), // Cinnamon Plum
     ),
   ];
 
