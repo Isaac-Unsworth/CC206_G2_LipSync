@@ -11,7 +11,7 @@ void main() {
     name: 'Record 2026-12-08 18:30:12',
     date: DateTime.utc(2026, 12, 8, 10, 30),
     fps: 24,
-    method: 'Approach A (Amplitude-based)',
+    method: 'Acoustic Envelope Analysis',
     audioPath: '/tmp/sample.wav',
     durationMs: 1000,
     mouthTrack: const [

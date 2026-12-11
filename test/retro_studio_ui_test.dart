@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lipsync_assistant/config/viseme_catalog.dart';
+import 'package:lipsync_assistant/main.dart';
 import 'package:lipsync_assistant/models/lip_sync_session.dart';
 import 'package:lipsync_assistant/models/viseme_key.dart';
 import 'package:lipsync_assistant/screens/export_screen.dart';
@@ -229,12 +230,13 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 100));
 
-        expect(find.text('Lip Sync'), findsOneWidget);
-        expect(find.text('Studio Projects'), findsOneWidget);
+        expect(find.text('Mimic'), findsOneWidget);
+        expect(find.text('Lip-Sync Studio'), findsOneWidget);
         expect(find.text('00:00:00'), findsOneWidget);
         expect(find.text('New Session'), findsOneWidget);
         expect(find.text('Record WAV'), findsOneWidget);
         expect(find.text('Import WAV Clip'), findsOneWidget);
+        expect(find.text('Acoustic Envelope Analysis'), findsOneWidget);
 
         // Ensure ListView has >= 120px bottom clearance for the floating dock.
         final listView = tester.widget<ListView>(find.byType(ListView));
@@ -245,6 +247,8 @@ void main() {
         await tester.tap(find.text('Learn'));
         await tester.pumpAndSettle();
         expect(find.text('Learn Hub'), findsOneWidget);
+        expect(find.text('Terms and Uses'), findsOneWidget);
+        expect(find.text('ANIMATOR GUIDES'), findsOneWidget);
         expect(find.text('Learn Mode (5 Lessons)'), findsOneWidget);
         expect(find.text('9-Shape Mouth Chart'), findsOneWidget);
         expect(find.text('Lip-Sync Glossary'), findsOneWidget);
@@ -352,6 +356,28 @@ void main() {
         expect(find.text('Share PDF Dope Sheet'), findsOneWidget);
         expect(find.text('Export CSV Table'), findsOneWidget);
         expect(find.text('Export JSON Track'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'MimicSplashScreen plays brief startup warmup and hands off cleanly to HomeScreen',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+
+        await tester.pumpWidget(const LipSyncAssistantApp());
+        await tester.pump();
+
+        // Splash screen renders Mimic branding and warmup cue initially.
+        expect(find.text('Mimic'), findsOneWidget);
+        expect(find.text('2D Lip-Sync & Dope Sheet Studio'), findsOneWidget);
+
+        // Advance past DesignTokens.splashDuration + AnimatedSwitcher transition.
+        await tester.pump(DesignTokens.splashDuration);
+        await tester.pump(const Duration(milliseconds: 350));
+
+        // App automatically lands on the main HomeScreen Studio Projects view.
+        expect(find.text('Lip-Sync Studio'), findsOneWidget);
+        expect(find.text('Record WAV'), findsOneWidget);
       },
     );
   });

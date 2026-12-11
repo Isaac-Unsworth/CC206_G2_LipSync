@@ -113,6 +113,17 @@ class ApproachLimitsCard extends StatelessWidget {
                 ),
               ),
             ),
+            const SizedBox(height: 4),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                VisemeCatalog.approachClassificationNote,
+                style: textTheme.bodySmall?.copyWith(
+                  fontSize: 11.5,
+                  color: mutedInk,
+                ),
+              ),
+            ),
             if (showPrivacyNote) ...[
               const SizedBox(height: 10),
               Container(

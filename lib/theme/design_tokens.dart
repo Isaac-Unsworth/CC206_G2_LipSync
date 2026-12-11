@@ -17,9 +17,9 @@ class DesignTokens {
   static const String sansFontFamily = 'PlusJakartaSans';
   static const String monoFontFamily = 'JetBrainsMono';
 
-  /// Backwards-compatible aliases referencing the clean geometric sans family.
-  static const String displayFontFamily = sansFontFamily;
-  static const String bodyFontFamily = sansFontFamily;
+  /// Brief startup splash screen duration when Mimic launches.
+  /// CUSTOMIZE: Shorten or lengthen the launch warmup screen duration here.
+  static const Duration splashDuration = Duration(milliseconds: 1250);
 
   // ---------------------------------------------------------------------------
   // Cream Light Palette (High-Contrast Warm Tonal Surface Hierarchy)
@@ -104,11 +104,6 @@ class DesignTokens {
   /// Additional soft pastel badge tints for Learn Hub squircle icons.
   static const Color softAmberBadgeLight = Color(0xFFFEF3C7);
   static const Color softTealBadgeLight = Color(0xFFE6F4F1);
-  static const Color warmTrackBrown = Color(0xFF8C7E72);
-
-  /// Seed aliases retained for compatibility (dynamicColor is disabled).
-  static const Color primarySeed = orangeVibrant;
-  static const Color secondarySeed = creamInset;
 
   // ---------------------------------------------------------------------------
   // Spacing, Radii, Hairline Borders & Component Dimensions
@@ -140,7 +135,6 @@ class DesignTokens {
   /// Preview & Timeline sizing constants.
   static const double playerMouthSize = 196.0;
   static const double timelineHeight = 148.0;
-  static const double pixelsPerFrame = 18.0;
 
   // ---------------------------------------------------------------------------
   // Theme-Aware Surface, Border, Shadow & Typography Helpers

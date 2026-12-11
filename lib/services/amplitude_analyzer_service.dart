@@ -156,20 +156,6 @@ class AmplitudeAnalyzerService {
     return anticipated;
   }
 
-  /// Convenience wrapper returning only the dBFS list from a WAV file path.
-  static Future<List<double>> extractAmplitudesFromWav(
-    String path, {
-    double windowMs = VisemeCatalog.defaultSampleWindowMs,
-    bool autoCalibrateQuietClips = true,
-  }) async {
-    final result = await extractWavData(
-      path,
-      windowMs: windowMs,
-      autoCalibrateQuietClips: autoCalibrateQuietClips,
-    );
-    return result.amplitudesDb;
-  }
-
   /// Parses RIFF/WAVE headers and computes windowed loudness in dBFS.
   ///
   /// Supports 8-bit unsigned, 16/24/32-bit signed PCM, and 32-bit IEEE float

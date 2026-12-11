@@ -405,7 +405,7 @@ class _LipSyncPlayerScreenState extends State<LipSyncPlayerScreen> {
                         ),
                         const SizedBox(height: 1),
                         Text(
-                          '${_session.mouthTrack.length} keys • Approach A',
+                          '${_session.mouthTrack.length} keys • ${VisemeCatalog.approachShortLabel}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: DesignTokens.monoStyle(

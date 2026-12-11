@@ -44,5 +44,12 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
-# Widget Preview related
+# Widget Preview & DevTools related
 .widget_preview/
+devtools_options.yaml
+
+# Removed non-mobile Flutter platform scaffolds (only android/ and ios/ are used)
+/linux/
+/macos/
+/web/
+/windows/

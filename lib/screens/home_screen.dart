@@ -433,10 +433,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final mutedInk = DesignTokens.textSecondary(context);
     final hairline = DesignTokens.hairlineColor(context);
 
-    const topTitles = ['Lip Sync', 'Learn Hub', 'Settings'];
+    const topTitles = ['Mimic', 'Learn Hub', 'Settings'];
     const subTitles = [
-      'Studio Projects',
-      'Animator Guides',
+      'Lip-Sync Studio',
+      'Terms and Uses',
       'Theme & Local Privacy',
     ];
 
@@ -1242,7 +1242,7 @@ class _HomeScreenState extends State<HomeScreen> {
           icon: Icons.grid_view_rounded,
           badgeBg: isDark
               ? const Color(0xFFF59E0B).withAlpha(36)
-              : const Color(0xFFFEF3C7),
+              : DesignTokens.softAmberBadgeLight,
           iconColor: isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706),
           title: '9-Shape Mouth Chart',
           subtitle: 'Tap each Preston Blair drawing to inspect its mouth mechanics and example words.',
@@ -1256,7 +1256,7 @@ class _HomeScreenState extends State<HomeScreen> {
           icon: Icons.manage_search_rounded,
           badgeBg: isDark
               ? const Color(0xFF14B8A6).withAlpha(36)
-              : const Color(0xFFE6F4F1),
+              : DesignTokens.softTealBadgeLight,
           iconColor: isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0F766E),
           title: 'Lip-Sync Glossary',
           subtitle: 'Searchable definitions for viseme, phoneme, key, hold, anticipation, exposure sheet, and frame rate.',

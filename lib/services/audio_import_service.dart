@@ -59,7 +59,7 @@ class AudioImportService {
 
     if (!isWav) {
       throw const FormatException(
-        'Please select a WAV (.wav) audio file for local Approach A amplitude analysis.',
+        'Please select a WAV (.wav) audio file for local Acoustic Envelope Analysis.',
       );
     }
 

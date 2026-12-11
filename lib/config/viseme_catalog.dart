@@ -26,9 +26,13 @@ class VisemeCatalog {
   static const int defaultAnticipationFrames = 1;
   static const double defaultSampleWindowMs = 33.33;
 
-  /// Standard Approach A identifier and honest limitation disclosures shown
-  /// in-app (Record/Analyze + Settings/About) and documented in README.md.
-  static const String approachLabel = 'Approach A (Amplitude-based)';
+  /// Professional analysis method identifiers and honest limitation disclosures
+  /// shown in-app (Studio / Player / Settings) and documented in README.md.
+  /// CUSTOMIZE: Edit display terminology here to update headers and exports.
+  static const String approachLabel = 'Acoustic Envelope Analysis';
+  static const String approachShortLabel = 'Acoustic Envelope';
+  static const String approachClassificationNote =
+      'Classification: Approach A — local dBFS amplitude-to-openness mapping.';
   static const List<String> approachLimitations = [
     'Cannot distinguish vowels with similar loudness (e.g., O vs. E or U).',
     'Cannot detect consonant articulators or lip closures (M/B/P, F/V, L, W/Q).',

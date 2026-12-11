@@ -32,7 +32,7 @@ void main() {
           name: 'Hero Dialogue Take 1',
           date: DateTime.utc(2026, 12, 8, 10, 30),
           fps: 30,
-          method: 'Approach A (Amplitude-based)',
+          method: 'Acoustic Envelope Analysis',
           audioPath: audioFile.path,
           durationMs: 2400,
           mouthTrack: const [

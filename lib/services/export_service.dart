@@ -129,7 +129,7 @@ class ExportService {
         margin: const pw.EdgeInsets.all(32),
         build: (pw.Context context) => [
           pw.Text(
-            'Lip Sync Exposure Sheet (Dope Sheet)',
+            'Mimic - Lip Sync Exposure Sheet (Dope Sheet)',
             style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold),
           ),
           pw.SizedBox(height: 6),
@@ -141,7 +141,7 @@ class ExportService {
           pw.Text('Created: ${session.date.toLocal().toIso8601String()}'),
           pw.SizedBox(height: 8),
           pw.Text(
-            'Note: Generated locally using Approach A (loudness-based openness + >=2-frame hold + anticipation). Manually add consonant closures such as M/B/P, F/V, and L during animation polish.',
+            'Note: Generated locally using Acoustic Envelope Analysis (Approach A: loudness-based openness + >=2-frame hold + anticipation). Manually add consonant closures such as M/B/P, F/V, and L during animation polish.',
             style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
           ),
           pw.SizedBox(height: 16),
